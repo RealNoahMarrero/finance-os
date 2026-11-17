@@ -24,6 +24,7 @@ export interface Category {
   cardAccountId?: string; hidden: boolean; billPaused?: boolean; billArchived?: boolean;
   isDebt?: boolean; debtBalance?: number; // a standalone amount owed (cents), independent of envelope funding, bills and credit cards
   targetMode?: 'save' | 'keep'; // wording of the funding goal: save toward an amount / keep an amount available
+  notes?: string; // freeform notes about the item (one note per item: a scheduled bill and its category are the same record)
 }
 export interface Txn {
   id: string; date: string; payee: string; amount: number; type: 'expense' | 'income' | 'transfer';
@@ -428,15 +429,15 @@ export function lastTransferPair(d: DataState): { from?: string; to?: string } {
   return { from, to: to && to !== from ? to : undefined };
 }
 
-export type PayAskReason = 'partial' | 'large' | 'backlog';
+export type PayAskReason = 'full' | 'partial' | 'large' | 'backlog';
+/** A recorded expense never changes a schedule by itself: it either looks like a payment (the user is ASKED) or it does not (nothing happens). */
 export type PayMatch =
   | { kind: 'none' }
-  | { kind: 'auto'; bill: Bill; due: string; paidBefore: number }
   | { kind: 'ask'; bill: Bill; due: string; reason: PayAskReason; paidBefore: number; remaining: number; missed: number };
 const EARLY_DAYS: Record<BillPeriod, number> = { Weekly: 3, 'Bi-Weekly': 7, Monthly: 15, Yearly: 45 };
 /** Does a transaction that was just recorded look like a payment toward a scheduled item?
- *  auto  = exactly one obligation, right category, a sensible date, and it covers what is still owed → link it.
- *  ask   = plausible but not certain (smaller than what is owed, an unusually large amount, or several missed payments) → the user decides.
+ *  ask   = it plausibly is: reason 'full' (one obligation, right category, sensible date, covers what is still owed), or 'partial' (smaller than what
+ *          is still owed), 'large' (unusually big) or 'backlog' (several missed payments). The user always decides; nothing is linked or advanced silently.
  *  none  = anything else, including every transaction in a category with no active schedule → just an ordinary transaction. */
 export function matchBillPayment(d: DataState, t: Pick<Txn, 'type' | 'categoryId' | 'amount' | 'date' | 'splits' | 'scheduled' | 'adjustment'>): PayMatch {
   const none: PayMatch = { kind: 'none' };
@@ -452,5 +453,5 @@ export function matchBillPayment(d: DataState, t: Pick<Txn, 'type' | 'categoryId
   if (missed > 1) return { kind: 'ask', bill, due: bill.date, reason: 'backlog', paidBefore, remaining, missed };
   if (t.amount < remaining) return { kind: 'ask', bill, due: bill.date, reason: 'partial', paidBefore, remaining, missed };
   if (t.amount > bill.amount * 2) return { kind: 'ask', bill, due: bill.date, reason: 'large', paidBefore, remaining, missed };
-  return { kind: 'auto', bill, due: bill.date, paidBefore };
+  return { kind: 'ask', bill, due: bill.date, reason: 'full', paidBefore, remaining, missed };
 }

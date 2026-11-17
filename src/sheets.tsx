@@ -183,14 +183,10 @@ export function TxnSheet({ mode: initialMode, id, prefill }: { mode: 'add' | 'vi
       const newId = await addTxn(t);
       if (newId) {
         const label = t.scheduled ? 'Scheduled' : t.type === 'income' ? 'Income added' : t.type === 'transfer' ? 'Transfer added' : 'Expense added';
-        // Transaction-first payments: if this clearly pays a scheduled item, count it (through the same atomic path as every other payment);
-        // if it might, ask; otherwise it stays an ordinary transaction. Nothing is ever marked paid on a guess.
+        // A recorded expense never changes a schedule by itself. If it looks like a payment toward a scheduled item the user is asked
+        // (mark paid and advance, or keep the current due date); dismissing the question links and advances nothing.
         const m = matchBillPayment(data, t);
-        if (m.kind === 'auto') {
-          const r = await payBill({ billId: m.bill.id, due: m.due, mode: 'link', transactionId: newId, settle: true });
-          if (r) { toast(`${label} · ${money(t.amount)} · counted as your ${m.bill.name} payment`, () => { void unpayBill(m.bill.id, m.due, true); }); closeModal(); setSaving(false); return; }
-          // refused (for example another device already paid it): the transaction itself is kept as an ordinary one
-        } else if (m.kind === 'ask') { setPayChoice(m.reason === 'partial' ? 'partial' : m.reason === 'backlog' ? 'full' : 'none'); setAdv({ m, id: newId, t }); setSaving(false); return; }
+        if (m.kind === 'ask') { setPayChoice('none'); setAdv({ m, id: newId, t }); setSaving(false); return; }
         toast(`${label} · ${money(t.amount)}`, () => { void deleteTxn(newId); }); closeModal();
       }
     }
@@ -202,33 +198,46 @@ export function TxnSheet({ mode: initialMode, id, prefill }: { mode: 'add' | 'vi
     const { m, t, id: newId } = adv; const { bill } = m;
     const finish = () => { toast(`${t.type === 'transfer' ? 'Transfer' : 'Expense'} added · ${money(t.amount)}`, () => { void deleteTxn(newId); }); closeModal(); };
     const left = Math.max(0, m.remaining - t.amount);
+    const next = bill.recurring && bill.date ? nextDueDate(bill.period, bill.anchor ?? bill.date, bill.date) : null;
+    const advanceText = `Marks ${bill.name} paid${next ? ` and moves it to ${fmtDate(next, 'long')}` : ''}${bill.isDebt ? '; lowers what you owe by the amount paid' : ''}.`;
     const opts: { v: 'partial' | 'full' | 'none'; title: string; text: string }[] = [
       ...(m.reason === 'partial' ? [{ v: 'partial' as const, title: 'A partial payment', text: `${money(t.amount)} toward ${bill.name}${m.paidBefore > 0 ? ` (${money(m.paidBefore)} already paid)` : ''}. ${money(left)} stays due.` }] : []),
-      { v: 'full', title: m.reason === 'backlog' ? `Pay the oldest missed payment (${fmtDate(m.due)})` : 'Count it as the full payment', text: `Marks ${bill.name} paid${bill.recurring ? ' and moves it to its next due date' : ''}${bill.isDebt ? ', and lowers what you owe by the amount paid' : ''}.` },
-      { v: 'none', title: 'No — just a transaction', text: 'Nothing about the schedule changes.' },
+      { v: 'full', title: m.reason === 'backlog' ? `Mark paid and advance (the oldest missed payment, ${fmtDate(m.due)})` : 'Mark paid and advance', text: advanceText },
+      { v: 'none', title: 'Keep current due date', text: `Nothing about ${bill.name}'s schedule changes.` },
     ];
-    const confirmPay = async () => {
-      if (payChoice === 'none') { finish(); return; }
+    const confirmPay = async (choice: 'partial' | 'full' | 'none') => {
+      if (choice === 'none') { finish(); return; }
       setSaving(true);
-      const r = await payBill({ billId: bill.id, due: m.due, mode: 'link', transactionId: newId, settle: payChoice === 'full' });
+      const r = await payBill({ billId: bill.id, due: m.due, mode: 'link', transactionId: newId, settle: choice === 'full' });
       if (!r) { setSaving(false); return; }
-      toast(r.settled ? `${bill.name} marked paid · ${money(t.amount)}` : `${money(t.amount)} recorded toward ${bill.name} · ${money(Math.max(0, m.remaining - t.amount))} still due`,
+      toast(r.settled ? `${bill.name} marked paid · ${money(t.amount)}${r.nextDue ? ` · next due ${fmtDate(r.nextDue)}` : ''}` : `${money(t.amount)} recorded toward ${bill.name} · ${money(Math.max(0, m.remaining - t.amount))} still due`,
         () => { void (r.settled ? unpayBill(bill.id, m.due, true) : unpayPartial(newId, true)); });
       closeModal();
     };
+    const simple = m.reason === 'full'; // one clear question, two buttons
     return (
-      <Sheet title={`Is this a payment toward ${bill.name}?`} sub={`${money(t.amount)} recorded · ${bill.name} ${money(bill.amount)} due ${fmtDate(m.due)}`} onClose={finish}
-        footer={<><button className="btn" data-testid="keep-due" disabled={saving} onClick={finish}>Skip</button>
-          <button className="btn primary" data-testid="advance-due" disabled={saving} onClick={confirmPay}>{payChoice === 'none' ? 'Keep as a transaction' : 'Confirm'}</button></>}>
-        <div className="stack gap8" role="radiogroup" aria-label="What this transaction was">
-          {opts.map((o) => (
-            <label key={o.v} className="rowx" style={{ cursor: 'pointer', alignItems: 'flex-start' }}>
-              <input type="radio" name="pay-choice" checked={payChoice === o.v} onChange={() => setPayChoice(o.v)} style={{ marginTop: 4 }} data-testid={`pay-choice-${o.v}`} />
-              <div className="grow"><div className="li-title">{o.title}</div><div className="li-sub">{o.text}</div></div>
-            </label>
-          ))}
-        </div>
-        <div style={{ marginTop: 12 }}><Callout icon={<Info />}>Your transaction is kept whichever you choose.</Callout></div>
+      <Sheet title={simple ? `Is this your ${bill.name} payment?` : `Is this a payment toward ${bill.name}?`} sub={`${money(t.amount)} recorded · ${bill.name} ${money(bill.amount)} due ${fmtDate(m.due)}`} onClose={finish}
+        footer={simple
+          ? <><button className="btn" data-testid="keep-due" disabled={saving} onClick={finish}>Keep current due date</button>
+              <button className="btn primary" data-testid="advance-due" disabled={saving} onClick={() => void confirmPay('full')}>Mark paid and advance</button></>
+          : <><button className="btn" data-testid="keep-due" disabled={saving} onClick={finish}>Skip</button>
+              <button className="btn primary" data-testid="advance-due" disabled={saving} onClick={() => void confirmPay(payChoice)}>{payChoice === 'none' ? 'Keep as a transaction' : 'Confirm'}</button></>}>
+        {simple ? (
+          <div className="stack gap12">
+            <div className="small">{advanceText}{m.remaining > 0 && t.amount > m.remaining ? ` You paid ${money(t.amount - m.remaining)} more than the amount due.` : ''}</div>
+            <Callout icon={<Info />}>Your {t.type === 'transfer' ? 'transfer' : 'expense'} is saved either way. Closing this leaves the due date unchanged.</Callout>
+          </div>
+        ) : (<>
+          <div className="stack gap8" role="radiogroup" aria-label="What this transaction was">
+            {opts.map((o) => (
+              <label key={o.v} className="rowx" style={{ cursor: 'pointer', alignItems: 'flex-start' }}>
+                <input type="radio" name="pay-choice" checked={payChoice === o.v} onChange={() => setPayChoice(o.v)} style={{ marginTop: 4 }} data-testid={`pay-choice-${o.v}`} />
+                <div className="grow"><div className="li-title">{o.title}</div><div className="li-sub">{o.text}</div></div>
+              </label>
+            ))}
+          </div>
+          <div style={{ marginTop: 12 }}><Callout icon={<Info />}>Your transaction is kept whichever you choose. Closing this leaves the due date unchanged.</Callout></div>
+        </>)}
       </Sheet>
     );
   }

@@ -1,7 +1,7 @@
 // One concept: a Plan item is a category that can optionally have a payment schedule. These are its only screens:
 // detail (pane or sheet), add, edit, archive.
 import { useMemo, useState } from 'react';
-import { Archive, ArrowLeftRight, ChevronDown, ChevronRight, Pencil, Plus, Trash } from 'lucide-react';
+import { Archive, ArrowLeftRight, ChevronDown, ChevronRight, Pencil, Plus, StickyNote, Trash } from 'lucide-react';
 import { useStore } from './store';
 import { billOccurrences, envelope, groupBills, paidTowardCurrent, rollForward, upcomingBills, type Bill, type BillPeriod, type Category } from './data';
 import { addDays, centsToInput, cn, diffDays, fmtDate, money, plural, relDay, sum, toCents } from './lib';
@@ -25,9 +25,12 @@ export function archiveBlockers(d: ReturnType<typeof useStore>['data'], cat: Cat
 
 // ═══════════════════════════ Detail ═══════════════════════════
 export function ItemDetail({ id }: { id: string }) {
-  const { data, openModal } = useStore();
+  const { data, openModal, setNotes, toast } = useStore();
   const cat = data.categories.find((c) => c.id === id);
   const [showMissed, setShowMissed] = useState(false);
+  const [editNotes, setEditNotes] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [savingNotes, setSavingNotes] = useState(false);
   if (!cat) return <div className="small muted">This item no longer exists.</div>;
   const env = envelope(data, id);
   const bill = data.bills.find((b) => b.categoryId === id);
@@ -89,6 +92,22 @@ export function ItemDetail({ id }: { id: string }) {
           </div>
         </div>
       )}
+
+      {/* One note per item (a scheduled bill and its category are the same record), kept through archive and restore. */}
+      {editNotes ? (
+        <div className="stack gap8" data-testid="item-notes">
+          <label htmlFor="it-notes" className="eyebrow">Notes</label>
+          <textarea id="it-notes" className="textarea" autoFocus rows={4} maxLength={2000} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Biller phone number, payment arrangement, reminders…" />
+          <div className="xs muted">Don’t store passwords or full card numbers here.</div>
+          <div className="row gap8"><button className="btn" onClick={() => setEditNotes(false)}>Cancel</button>
+            <button className="btn primary" data-testid="notes-save" disabled={savingNotes} onClick={async () => { setSavingNotes(true); const ok = await setNotes(id, draft); setSavingNotes(false); if (ok) { setEditNotes(false); toast(draft.trim() ? 'Note saved' : 'Note cleared'); } }}>{savingNotes ? 'Saving…' : 'Save note'}</button></div>
+        </div>
+      ) : cat.notes ? (
+        <div data-testid="item-notes">
+          <div className="group-h" style={{ paddingTop: 0 }}><h2>Notes</h2><button className="sect-link" data-testid="notes-edit" onClick={() => { setDraft(cat.notes ?? ''); setEditNotes(true); }}>Edit</button></div>
+          <div className="group pad small" data-testid="notes-text" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{cat.notes}</div>
+        </div>
+      ) : <button className="btn ghost sm" style={{ alignSelf: 'flex-start', marginLeft: -8 }} data-testid="notes-edit" onClick={() => { setDraft(''); setEditNotes(true); }}><StickyNote />Add note</button>}
 
       <div className="row gap8" style={{ flexWrap: 'wrap' }}>
         <button className={bill ? 'btn' : 'btn primary'} onClick={() => openModal({ type: 'move', ...(over ? { to: id, amount: -env.avail } : env.avail > 0 ? { from: id } : { from: 'rta', to: id, amount: env.remaining || undefined }) })}><ArrowLeftRight />{over ? 'Cover' : 'Move money'}</button>

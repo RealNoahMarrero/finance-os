@@ -54,17 +54,21 @@ describe('transfer memory: the last SAVED pair', () => {
   it('returns nothing when no transfer exists', () => expect(lastTransferPair(state({ transactions: (base as { type: string }[]).filter((x) => x.type !== 'Transfer') }))).toEqual({}));
 });
 
-describe('payment recognition (auto / ask / none)', () => {
+const reasonOf = (m: ReturnType<typeof matchBillPayment>) => (m.kind === 'ask' ? m.reason : m.kind);
+describe('payment recognition (always asks, or does nothing)', () => {
   const d = state();
-  it('a full payment in the item category near its due date is recognised automatically', () => {
-    expect(matchBillPayment(d, tx(d, 'Phone', 8500)).kind).toBe('auto');
-    expect(matchBillPayment(d, tx(d, 'Phone', 9000)).kind).toBe('auto'); // a bit more is still the payment
+  it('a full payment near its due date is a question (never silently linked), including a bit more than due', () => {
+    expect(reasonOf(matchBillPayment(d, tx(d, 'Phone', 8500)))).toBe('full');
+    expect(reasonOf(matchBillPayment(d, tx(d, 'Phone', 9000)))).toBe('full'); // a bit more is still the payment
   });
   it('a smaller amount is a question, never a silent partial', () => {
     const m = matchBillPayment(d, tx(d, 'Electric', 5000)); expect(m.kind).toBe('ask'); if (m.kind === 'ask') { expect(m.reason).toBe('partial'); expect(m.remaining).toBe(11840); }
   });
   it('an unusually large amount is a question', () => { const m = matchBillPayment(d, tx(d, 'Phone', 30000)); expect(m.kind === 'ask' && m.reason).toBe('large'); });
   it('several missed payments is a question (the oldest is paid first)', () => { const m = matchBillPayment(d, tx(d, 'Car Loan', 32000)); expect(m.kind === 'ask' && m.reason).toBe('backlog'); });
+  it('there is no silent outcome: every match is an ask, never a link', () => {
+    for (const a of [3000, 5000, 8500, 9000, 30000]) expect(['ask', 'none']).toContain(matchBillPayment(d, tx(d, 'Phone', a)).kind);
+  });
   it('anything else is just a transaction', () => {
     expect(matchBillPayment(d, tx(d, 'Groceries', 4000)).kind).toBe('none'); // no schedule
     expect(matchBillPayment(d, tx(d, 'Rent', 150000)).kind).toBe('none'); // next rent is weeks away
@@ -84,7 +88,7 @@ describe('payment recognition (auto / ask / none)', () => {
     expect(paidTowardCurrent(d, e)).toBe(0); // the fixture has ordinary spending but nothing is linked
     const linked = { ...d, billPartials: [{ txnId: '1', billId: e.id, due: e.date!, amount: 5000 }, { txnId: '2', billId: e.id, due: '2026-10-14', amount: 9999 }] };
     expect(paidTowardCurrent(linked, e)).toBe(5000); // only this occurrence
-    expect(matchBillPayment(linked, tx(d, 'Electric', 6840)).kind).toBe('auto'); // it completes what remains
+    expect(reasonOf(matchBillPayment(linked, tx(d, 'Electric', 6840)))).toBe('full'); // it completes what remains
     expect(matchBillPayment(linked, tx(d, 'Electric', 6000)).kind).toBe('ask');
   });
 });

@@ -487,3 +487,29 @@ describe('reconciliation to negative balances, and per-user isolation', () => {
     } catch (e) { if (e !== ROLLBACK) throw e; }
   });
 });
+
+describe('item notes (categories.notes — no migration)', () => {
+  it('a note survives save, archive and restore, and never changes money, schedule or other items', () => sandbox(async (tx) => {
+    const g = await num(tx, 'select group_id from categories where id=2');
+    const id = await num(tx, `select fos_save_item($1::jsonb)`, [JSON.stringify({ name: 'Notes Probe', group_id: g })]);
+    await tx.query(`update categories set notes = $1 where id = $2`, ['Call 800-555-0100 before the 5th', id]);
+    const before = [await num(tx, 'select sum(balance) from accounts'), await num(tx, 'select sum(assigned_amount) from categories'), await num(tx, `select count(*) from categories where notes is not null`)];
+    await tx.query(`select fos_save_item($1::jsonb)`, [JSON.stringify({ id, name: 'Notes Probe', group_id: g, target_amount: 25 })]);
+    expect((await one(tx, 'select notes from categories where id=$1', [id])).notes).toBe('Call 800-555-0100 before the 5th');
+    await tx.query(`select fos_archive_item($1, '2026-11-10')`, [id]);
+    expect((await one(tx, 'select notes from categories where id=$1', [id])).notes).toBe('Call 800-555-0100 before the 5th');
+    await tx.query(`select fos_restore_item($1, 0, null)`, [id]);
+    expect((await one(tx, 'select notes from categories where id=$1', [id])).notes).toBe('Call 800-555-0100 before the 5th');
+    expect([await num(tx, 'select sum(balance) from accounts'), await num(tx, 'select sum(assigned_amount) from categories'), await num(tx, `select count(*) from categories where notes is not null`)]).toEqual(before);
+  }));
+  it('another signed-in user cannot read or change the owner’s notes', async () => {
+    try {
+      await asOwner(db, async (tx) => {
+        expect(await num(tx, 'select count(*) from categories')).toBe(0);
+        const r = await tx.query(`update categories set notes = 'hijack' where id = 2`); expect(r.affectedRows ?? 0).toBe(0);
+        throw ROLLBACK;
+      }, '00000000-0000-0000-0000-0000000000e2');
+    } catch (e) { if (e !== ROLLBACK) throw e; }
+    await sandbox(async (tx) => { expect((await one(tx, 'select notes from categories where id=2')).notes).not.toBe('hijack'); }); // and the owner’s row is untouched
+  });
+});

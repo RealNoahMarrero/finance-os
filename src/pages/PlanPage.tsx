@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Archive, ArrowLeftRight, ChevronDown, ChevronRight, Plus, Search, Wallet } from 'lucide-react';
+import { Archive, ArrowLeftRight, ChevronDown, ChevronRight, Plus, Search, StickyNote, Wallet } from 'lucide-react';
 import { useStore } from '../store';
 import { envelope, groupBills, readyToAssign, upcomingBills, type BillGroup, type Category } from '../data';
 import { cn, diffDays, fmtDate, mon, money, relDay, sum } from '../lib';
@@ -130,7 +130,7 @@ export function Plan({ query }: { query: URLSearchParams }) {
                         <div key={it.cat.id} className="plan-row" role="button" tabIndex={0} aria-selected={sel === it.cat.id} data-testid="plan-row" onClick={() => pick(it.cat.id)}
                           onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); pick(it.cat.id); } }}>
                           <div className={cn('li-ico', over || late ? 'neg' : 'planned')}><CatIcon k={it.cat.icon} /></div>
-                          <div className="grow"><div className="li-title ellipsis">{it.cat.name}</div><div className={cn('li-sub', st.tone === 'neg' && 'neg')} style={st.tone === 'neg' ? { fontWeight: 560 } : undefined}>{st.text || ' '}</div></div>
+                          <div className="grow"><div className="li-title ellipsis">{it.cat.name}{it.cat.notes && <StickyNote size={13} className="muted" role="img" aria-label="Has notes" style={{ marginLeft: 6, verticalAlign: -1 }} />}</div><div className={cn('li-sub', st.tone === 'neg' && 'neg')} style={st.tone === 'neg' ? { fontWeight: 560 } : undefined}>{st.text || ' '}</div></div>
                           {over ? <button className="btn sm" onClick={(e) => { e.stopPropagation(); openModal({ type: 'move', to: it.cat.id, amount: -it.env.avail }); }}>Cover</button>
                             : <button type="button" className="row-move" data-testid="row-move" aria-label={`Move money ${it.env.avail > 0 ? 'from' : 'to'} ${it.cat.name}`} title="Move money"
                                 onClick={(e) => { e.stopPropagation(); openModal({ type: 'move', ...(it.env.avail > 0 ? { from: it.cat.id } : { from: 'rta', to: it.cat.id, amount: it.env.remaining || undefined }) }); }}><ArrowLeftRight size={16} /></button>}

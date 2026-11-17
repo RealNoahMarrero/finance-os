@@ -140,13 +140,15 @@ export function CalendarTab() {
   const { data, openModal } = useStore();
   const [month, setMonth] = useState(monthKey(data.today));
   const [sel, setSel] = useState(data.today);
+  // Completed occurrences are history (kept in Activity and the item's payment history): the default calendar shows only what is still to be paid.
+  const [showPaid, setShowPaid] = useState(false);
   const first = parse(`${month}-01`);
   const lead = first.getDay();
   const dim = daysInMonth(month);
   const cells: string[] = [];
   for (let i = -lead; i < 42 - lead; i++) cells.push(addDays(`${month}-01`, i));
   const from = cells[0], to = cells[cells.length - 1];
-  const bills = billOccurrences(data, from, to);
+  const bills = billOccurrences(data, from, to).filter((b) => showPaid || !b.paid);
   const incomes = incomeOccurrences(data, from, to);
   const planned = cashEvents(data, from, to).filter((e) => e.kind === 'scheduled');
   const evFor = (d: string) => ({
@@ -191,9 +193,10 @@ export function CalendarTab() {
       <div className="legend" style={{ marginBottom: 16 }}>
         <span><i className="sw" style={{ background: 'var(--surface-3)', border: '1px solid var(--line-2)' }} />Bill</span>
         <span><i className="sw" style={{ background: 'var(--neg-soft)', border: '1px solid var(--neg)' }} />Overdue</span>
-        <span><i className="sw" style={{ background: 'var(--pos-soft)', border: '1px solid var(--pos)' }} />Paid</span>
+        {showPaid && <span><i className="sw" style={{ background: 'var(--pos-soft)', border: '1px solid var(--pos)' }} />Paid</span>}
         <span><i className="sw" style={{ background: 'var(--proj-soft)', border: '1px solid var(--proj)' }} />Guaranteed income</span>
         <span><i className="sw" style={{ border: '1.5px dashed var(--proj)' }} />Anticipated income</span>
+        <label className="row gap8" style={{ marginLeft: 'auto', cursor: 'pointer' }}><input type="checkbox" data-testid="show-paid" checked={showPaid} onChange={(e) => setShowPaid(e.target.checked)} />Show paid</label>
       </div>
       <section className="card" style={{ overflow: 'hidden' }}>
         <div className="pad" style={{ paddingBottom: 6 }}><h2 className="sect-title">{fmtDate(sel, 'long')}</h2></div>

@@ -99,6 +99,7 @@ export function toDataState(raw: RawData, today = todayISO()): DataState {
       id: S(c.id), groupId: S(c.group_id), name: c.name, icon: c.emoji || '', target: Number(c.target_amount) > 0 ? cents(c.target_amount) : null,
       priority: kind === 'bills' ? 1 : kind === 'everyday' ? 2 : 3, carry: 0, assigned: cents(c.assigned_amount),
       cardAccountId: cardOf.get(S(c.id)), hidden: !!c.is_hidden, billPaused: !!c.bill_paused, billArchived: !!c.bill_archived, isDebt: !!c.is_debt, debtBalance: cents(c.balance),
+      notes: typeof c.notes === 'string' && c.notes.trim() ? c.notes : undefined,
       targetMode: c.target_mode === 'save' || c.target_mode === 'keep' ? c.target_mode : Number(c.target_amount) > 0 ? 'keep' : undefined,
     };
   });
@@ -280,6 +281,8 @@ export const setBillArchived = async (id: string, archived: boolean, resumeDate?
     : { bill_archived: false, bill_archived_at: null, bill_paused: false, ...(resumeDate ? { due_date: resumeDate } : {}) }).eq('id', Number(id)));
 };
 /** Archive / restore a budget category. History, allocations and transactions are never touched. */
+/** Freeform notes on a Plan item. Touches only the notes column (never balances, schedules or history); an empty note clears it. */
+export const setCategoryNotes = async (id: string, notes: string) => { ok(await supabase.from('categories').update({ notes: notes.trim() ? notes.trim().slice(0, 2000) : null }).eq('id', Number(id))); };
 export const setCategoryHidden = async (id: string, hidden: boolean) => { ok(await supabase.from('categories').update({ is_hidden: hidden }).eq('id', Number(id))); };
 /** Links an already-recorded transaction to a bill occurrence and moves the bill to its next due date. The unique (bill, due date) record stops a second advance for the same occurrence. */
 export const linkBillPayment = async (cat: string, due: string, txnId: string, paidOn: string, amount: number, nextDate: string) => {

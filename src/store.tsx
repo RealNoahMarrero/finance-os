@@ -57,6 +57,7 @@ interface Store {
   payBill: (input: Omit<db.PayInput, 'requestId'> & { requestId?: string }) => Promise<db.PayResult | undefined>;
   unpayBill: (billId: string, due: string, deleteTxn: boolean, partial?: { transactionId?: string; debtApplied: number }) => Promise<boolean>;
   unpayPartial: (transactionId: string, deleteTxn: boolean) => Promise<boolean>;
+  setNotes: (id: string, notes: string) => Promise<boolean>;
   setBillPaused: (billId: string, paused: boolean, resume?: string) => Promise<boolean>;
   /** One item = a category plus an optional schedule. Create, edit and archive are single atomic operations. */
   saveItem: (i: db.SaveItemInput) => Promise<string | undefined>;
@@ -178,6 +179,7 @@ export function StoreProvider({ children, email }: { children: ReactNode; email:
     return r.ok ? r.value : undefined;
   }, [run]);
   const unpayBill: Store['unpayBill'] = useCallback(async (id, due, del, partial) => (await run(() => db.unpayBill(id, due, del, partial))).ok, [run]);
+  const setNotes: Store['setNotes'] = useCallback(async (id, n) => (await run(() => db.setCategoryNotes(id, n))).ok, [run]);
   const unpayPartial: Store['unpayPartial'] = useCallback(async (txn, del) => (await run(() => db.unpayPartial(txn, del))).ok, [run]);
   const saveItem: Store['saveItem'] = useCallback(async (i) => { const r = await run(() => db.saveItem(i)); return r.ok ? r.value : undefined; }, [run]);
   const archiveItem: Store['archiveItem'] = useCallback(async (id) => { const r = await run(() => db.archiveItem(id, todayISO())); return r.ok ? r.value : undefined; }, [run]);
@@ -268,8 +270,8 @@ export function StoreProvider({ children, email }: { children: ReactNode; email:
 
   const value = useMemo<Store>(() => ({
     data, status, loadError, refresh, busy, email, signOut, modal, openModal: setModal, closeModal: () => setModal(null), toasts, toast, theme, setTheme, resolvedTheme, toggleTheme: () => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark'),
-    addTxn, updateTxn, deleteTxn, assign, moveMoney, setTarget, addCategory, updateCategory, scheduleBill, removeBill, archiveBill, restoreBill, setCategoryArchived, payBill, unpayBill, unpayPartial, setBillPaused, saveItem, archiveItem, restoreItem, updateBill, receiveIncome, skipIncome, addIncome, setCertainty, updateIncome, deleteIncome, reconcile, setCutover, setCutovers, addAccount, updateAccount, archiveAccount, restoreAccount, deleteAccount, saveDebt, saveScore, deleteScore, saveCard, saveReported, deleteReported,
-  }), [data, status, loadError, busy, email, modal, toasts, theme, resolvedTheme, refresh, signOut, toast, setTheme, addTxn, updateTxn, deleteTxn, assign, moveMoney, setTarget, addCategory, updateCategory, scheduleBill, removeBill, archiveBill, restoreBill, setCategoryArchived, payBill, unpayBill, unpayPartial, setBillPaused, saveItem, archiveItem, restoreItem, updateBill, receiveIncome, skipIncome, addIncome, setCertainty, reconcile, setCutover, setCutovers, addAccount, saveDebt, saveScore, deleteScore, saveCard, saveReported, deleteReported]);
+    addTxn, updateTxn, deleteTxn, assign, moveMoney, setTarget, addCategory, updateCategory, scheduleBill, removeBill, archiveBill, restoreBill, setCategoryArchived, payBill, unpayBill, unpayPartial, setNotes, setBillPaused, saveItem, archiveItem, restoreItem, updateBill, receiveIncome, skipIncome, addIncome, setCertainty, updateIncome, deleteIncome, reconcile, setCutover, setCutovers, addAccount, updateAccount, archiveAccount, restoreAccount, deleteAccount, saveDebt, saveScore, deleteScore, saveCard, saveReported, deleteReported,
+  }), [data, status, loadError, busy, email, modal, toasts, theme, resolvedTheme, refresh, signOut, toast, setTheme, addTxn, updateTxn, deleteTxn, assign, moveMoney, setTarget, addCategory, updateCategory, scheduleBill, removeBill, archiveBill, restoreBill, setCategoryArchived, payBill, unpayBill, unpayPartial, setNotes, setBillPaused, saveItem, archiveItem, restoreItem, updateBill, receiveIncome, skipIncome, addIncome, setCertainty, reconcile, setCutover, setCutovers, addAccount, saveDebt, saveScore, deleteScore, saveCard, saveReported, deleteReported]);
 
   return (
     <Ctx.Provider value={value}>
