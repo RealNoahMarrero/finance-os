@@ -692,6 +692,45 @@ await test('NOTES: add, view, edit and clear a note on a bill and on a plain cat
   try { await go(dev2, '/plan'); await dev2.evaluate(() => [...document.querySelectorAll('[data-testid=plan-row]')].find((x) => x.querySelector('.li-title').innerText.trim() === 'Electric').click()); await sleep(500);
     if (!/Autopay arranged/.test(await detail(dev2))) throw new Error('second device does not show the note'); } finally { await dev2.close(); }
 }); // Groceries has money: may refuse; Electric is what matters below
+await test('ARCHIVE: an overdue scheduled item archives without resolving the payment; the schedule is cancelled, nothing is paid or recorded, totals exclude it', async (page) => {
+  const before = (await sql(`select (select count(*) from transactions) t, (select count(*) from bill_payments) bp, (select sum(balance) from accounts) b`))[0];
+  await go(page, '/plan'); await rowClick(page, 'Streaming'); await sleep(400);
+  await page.evaluate(() => document.querySelector('[data-testid=archive-item]').click()); await sleep(500);
+  const t = await page.evaluate(() => document.querySelector('[role=dialog]').innerText);
+  if (!/unpaid payment/.test(t) || !/none is recorded or marked paid/.test(t) || !/Cancelled/.test(t)) throw new Error('confirmation does not explain: ' + t.slice(0, 260));
+  if (await page.evaluate(() => document.querySelector('[data-testid=archive-confirm]').disabled)) throw new Error('an unpaid payment still blocks archiving');
+  await page.evaluate(() => document.querySelector('[data-testid=archive-confirm]').click()); await sleep(1000);
+  const [a] = await sql(`select is_hidden, bill_archived from categories where name='Streaming'`); if (!a.is_hidden || !a.bill_archived) throw new Error('not archived');
+  const after = (await sql(`select (select count(*) from transactions) t, (select count(*) from bill_payments) bp, (select sum(balance) from accounts) b`))[0];
+  if (JSON.stringify(before) !== JSON.stringify(after)) throw new Error('archiving created records or moved money: ' + JSON.stringify([before, after]));
+  await go(page, '/'); const home = await page.evaluate(() => document.body.innerText); if (/Streaming/.test(home)) throw new Error('archived item still on Home (Upcoming / Needs attention)');
+  await go(page, '/plan'); const plan = await page.evaluate(() => document.body.innerText); if (/Streaming/.test(plan)) throw new Error('archived item still in the active Plan');
+  await go(page, '/plan?view=calendar'); await click(page, 'Previous month', 'button'); await sleep(300);
+  if ((await page.evaluate(() => [...document.querySelectorAll('.cal .ev')].map((e) => e.innerText))).includes('Streaming')) throw new Error('overdue archived item still on the calendar');
+  // restore: comes back at its NEXT date, not as an overdue payment
+  await go(page, '/plan?filter=archived'); await click(page, 'Restore'); await sleep(1000);
+  const [r] = await sql(`select due_date::text d, is_hidden, bill_archived from categories where name='Streaming'`); if (r.is_hidden || r.d !== '2026-11-27') throw new Error('restore: ' + JSON.stringify(r));
+  const [pp] = await sql(`select count(*) n from bill_payments where category_id=4`); if (Number(pp.n) !== 0) throw new Error('restore marked something paid');
+  await go(page, '/'); const row = await page.evaluate(() => { const r = [...document.querySelectorAll('[data-testid=home-upcoming] .rowx')].find((x) => /Streaming/.test(x.innerText)); return r ? r.innerText : ''; });
+  if (!/Streaming/.test(row) || /overdue|missed|Was due/i.test(row)) throw new Error('restored item should be a normal upcoming payment: ' + row.slice(0, 160));
+});
+await test('ARCHIVE: money held by the item can go to another item or back to Ready to Assign; Undo restores it', async (page) => {
+  const rta = async () => Number((await sql(`select (select sum(balance) from accounts where type <> 'Credit Card') - (select sum(assigned_amount) from categories where not is_hidden) as r`))[0].r);
+  const r0 = await rta(); const g0 = Number((await sql(`select assigned_amount::float v from categories where name='Groceries'`))[0].v);
+  await go(page, '/plan'); await rowClick(page, 'Vacation Fund'); await sleep(400);
+  await page.evaluate(() => document.querySelector('[data-testid=archive-item]').click()); await sleep(500);
+  if (!(await page.evaluate(() => !!document.querySelector('[data-testid=archive-dest]')))) throw new Error('no choice about where the money goes');
+  await click(page, 'Another item', '[data-testid=archive-dest] .seg button'); await sleep(300);
+  if (!(await page.evaluate(() => document.querySelector('[data-testid=archive-confirm]').disabled))) throw new Error('should wait for a destination');
+  await page.type('[role=dialog] .picker input', 'Groc'); await page.keyboard.press('Enter'); await sleep(300);
+  await page.evaluate(() => document.querySelector('[data-testid=archive-confirm]').click()); await sleep(1000);
+  const g1 = Number((await sql(`select assigned_amount::float v from categories where name='Groceries'`))[0].v);
+  if (Math.abs(g1 - (g0 + 900)) > 0.001) throw new Error(`Groceries ${g0} -> ${g1}`); if (Math.abs(await rta() - r0) > 0.001) throw new Error('Ready to Assign should be unchanged');
+  await click(page, 'Undo', '.toast button'); await sleep(1200);
+  const [u] = await sql(`select (select assigned_amount::float from categories where name='Vacation Fund') v, (select is_hidden from categories where name='Vacation Fund') h, (select assigned_amount::float from categories where name='Groceries') g`);
+  if (u.h || u.v !== 0 && u.v !== 900 || Math.abs(u.g - g0) > 0.001 && Math.abs(u.g - (g0 + 900)) > 0.001) throw new Error('undo: ' + JSON.stringify(u));
+});
+
 await test('HOME order: Cash & savings, Ready to assign, actions, Accounts, Expected income, Upcoming, Needs attention; no Recent activity', async (page) => {
   await go(page, '/');
   const m = await page.evaluate(() => {

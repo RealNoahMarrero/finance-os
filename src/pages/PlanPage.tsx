@@ -5,7 +5,7 @@ import { envelope, groupBills, readyToAssign, upcomingBills, type BillGroup, typ
 import { cn, diffDays, fmtDate, mon, money, relDay, sum } from '../lib';
 import { CatIcon, Empty, Money, Seg, StatusPill } from '../ui';
 import { PageHead } from '../shared';
-import { ItemDetail, restoreResume } from '../itemSheets';
+import { ItemDetail } from '../itemSheets';
 import { CalendarTab, IncomeTab } from './Plan';
 
 /** A compact list of what is due, one row per item (a bill missed twice is still one row). Used on Home. */
@@ -113,7 +113,7 @@ export function Plan({ query }: { query: URLSearchParams }) {
                 return (
                   <div key={c.id} className="rowx"><div className="li-ico"><CatIcon k={c.icon} /></div>
                     <div className="grow"><div className="li-title">{c.name}</div>{e.avail !== 0 && <div className="li-sub">Still holds {money(e.avail)} from before</div>}</div>
-                    <button className="btn sm" onClick={async () => { if (await restoreItem(c.id, 0, restoreResume(data, c))) toast(`${c.name} restored — it comes back empty`); }}>Restore</button></div>);
+                    <button className="btn sm" onClick={async () => { if (await restoreItem(c.id, 0)) toast(`${c.name} restored — it comes back empty`); }}>Restore</button></div>);
               })}</div>)
           ) : (<>
             {data.groups.map((g) => {

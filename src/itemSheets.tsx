@@ -7,6 +7,7 @@ import { billOccurrences, envelope, groupBills, paidTowardCurrent, rollForward, 
 import { addDays, centsToInput, cn, diffDays, fmtDate, money, plural, relDay, sum, toCents } from './lib';
 import { CatIcon, Callout, Money, Seg, Sheet, StatusPill } from './ui';
 import { MoneyInput } from './sheets';
+import { SearchSelect, type PickOption } from './pickers';
 
 const PERIODS: { v: 'once' | BillPeriod; label: string }[] = [{ v: 'once', label: 'One time' }, { v: 'Weekly', label: 'Weekly' }, { v: 'Bi-Weekly', label: 'Every 2 weeks' }, { v: 'Monthly', label: 'Monthly' }, { v: 'Yearly', label: 'Yearly' }];
 const recurrenceLabel = (b: Bill) => (!b.recurring ? 'One time' : b.period === 'Bi-Weekly' ? 'Every 2 weeks' : b.period);
@@ -19,7 +20,6 @@ export function archiveBlockers(d: ReturnType<typeof useStore>['data'], cat: Cat
   if (cat.cardAccountId) out.push(`${cat.name} is linked to a credit card, so it stays.`);
   if (cat.isDebt && (cat.debtBalance ?? 0) > 0) out.push(`${cat.name} still owes ${money(cat.debtBalance ?? 0)}. It stays until the debt is paid or corrected.`);
   if (env.avail < 0) out.push(`${cat.name} is overspent by ${money(-env.avail)}. Cover it first so nothing is hidden.`);
-  if (bill && !bill.paused && bill.date && bill.date < d.today) out.push(`${cat.name} has an unpaid payment due ${fmtDate(bill.date)}. Record it, or edit the schedule, first.`);
   return out;
 }
 
@@ -211,34 +211,53 @@ export const ItemEditSheet = ({ id }: { id: string }) => <ItemForm id={id} />;
 
 // ═══════════════════════════ Archive ═══════════════════════════
 export function ArchiveItemSheet({ id }: { id: string }) {
-  const { data, closeModal, archiveItem, restoreItem, toast } = useStore();
+  const { data, closeModal, archiveItem, restoreItem, moveMoney, toast } = useStore();
   const [saving, setSaving] = useState(false);
+  const [dest, setDest] = useState<'rta' | 'item'>('rta');
+  const [moveTo, setMoveTo] = useState('');
   const cat = data.categories.find((c) => c.id === id);
   const bill = data.bills.find((b) => b.categoryId === id);
   if (!cat) return <Sheet title="Archive" onClose={closeModal}><div className="small muted">This item no longer exists.</div></Sheet>;
   const env = envelope(data, id);
   const blockers = archiveBlockers(data, cat);
   const returned = Math.max(0, env.avail);
+  const grp = bill ? groupBills(upcomingBills(data, 60)).find((g) => g.bill.id === bill.id) : undefined;
+  const unpaid = grp?.missed ?? 0;
+  const destOptions: PickOption[] = data.categories.filter((c) => !c.hidden && c.id !== id && !c.cardAccountId).map((c) => ({ id: c.id, label: c.name, sub: data.groups.find((g) => g.id === c.groupId)?.name, icon: <CatIcon k={c.icon} /> }));
+  const target = dest === 'item' ? moveTo : '';
+  const destName = data.categories.find((c) => c.id === target)?.name;
   const go = async () => {
     setSaving(true);
-    const r = await archiveItem(id);
+    const r = await archiveItem(id, target || undefined);
     if (r == null) { setSaving(false); return; }
-    toast(`${cat.name} archived${r > 0 ? ` · ${money(r)} returned to Ready to Assign` : ''}`, () => { void restoreItem(id, r); });
+    const where = r.movedTo ? `moved to ${destName ?? 'another item'}` : 'returned to Ready to Assign';
+    toast(`${cat.name} archived${r.returned > 0 ? ` · ${money(r.returned)} ${where}` : ''}`, () => { void (async () => {
+      if (!(await restoreItem(id, r.movedTo ? 0 : r.returned))) return;
+      if (r.movedTo && r.returned > 0) await moveMoney(r.movedTo, id, r.returned); // best effort: puts the money back if it is still there
+    })(); });
     closeModal();
   };
   return (
     <Sheet title={`Archive ${cat.name}?`} onClose={closeModal}
-      footer={<><button className="btn" onClick={closeModal}>Cancel</button><button className="btn primary" data-testid="archive-confirm" disabled={blockers.length > 0 || saving} onClick={go}>{saving ? 'Archiving…' : 'Archive'}</button></>}>
+      footer={<><button className="btn" onClick={closeModal}>Cancel</button><button className="btn primary" data-testid="archive-confirm" disabled={blockers.length > 0 || saving || (dest === 'item' && returned > 0 && !moveTo)} onClick={go}>{saving ? 'Archiving…' : 'Archive'}</button></>}>
       {blockers.length > 0 ? (
         <div className="stack gap12">{blockers.map((b) => <Callout key={b} tone="warn">{b}</Callout>)}</div>
-      ) : (
+      ) : (<>
         <div className="group" data-testid="archive-preview">
-          <div className="rowx"><div className="grow">Returns to Ready to Assign</div><div className="amt-md num" data-testid="archive-returns"><Money v={returned} /></div></div>
-          {bill && <div className="rowx"><div className="grow">Payment schedule</div><div className="small muted">Stops{bill.recurring ? ' repeating' : ''}</div></div>}
-          <div className="rowx"><div className="grow">Transactions and history</div><div className="small muted">Kept</div></div>
+          {bill && <div className="rowx"><div className="grow">Payment schedule<div className="li-sub">{unpaid > 0 ? `${unpaid} unpaid payment${unpaid > 1 ? 's' : ''} cancelled — none is recorded or marked paid` : `Next payment ${bill.date ? fmtDate(bill.date) : ''} cancelled${bill.recurring ? ', and every future repeat' : ''}`}</div></div><div className="small muted" data-testid="archive-schedule">Cancelled</div></div>}
+          <div className="rowx"><div className="grow">Funding goal and reminders<div className="li-sub">Leave Upcoming, overdue and needs-funding totals</div></div><div className="small muted">Removed</div></div>
+          <div className="rowx"><div className="grow">{returned > 0 ? 'Money held by this item' : 'Money held'}</div><div className="amt-md num" data-testid="archive-returns"><Money v={returned} /></div></div>
+          <div className="rowx"><div className="grow">Transactions, payments and notes</div><div className="small muted">Kept</div></div>
         </div>
-      )}
-      {blockers.length === 0 && <div className="xs muted" style={{ marginTop: 12 }}>You can restore it any time. A restored item comes back empty — nothing is re-funded unless you do it.</div>}
+        {returned > 0 && (
+          <div className="stack gap8" style={{ marginTop: 14 }} data-testid="archive-dest">
+            <div className="eyebrow">Where should the {money(returned)} go?</div>
+            <Seg block value={dest} onChange={setDest} options={[{ v: 'rta', label: 'Ready to Assign' }, { v: 'item', label: 'Another item' }]} />
+            {dest === 'item' && <SearchSelect options={destOptions} value={moveTo} onPick={setMoveTo} label="Move to" testid="archive-move-to" placeholder="Choose an item" searchPlaceholder="Search items…" autoOpen />}
+          </div>
+        )}
+        <div className="xs muted" style={{ marginTop: 12 }}>You can restore it any time. It comes back empty, and a repeating payment resumes at its next date — old missed payments are not brought back.</div>
+      </>)}
     </Sheet>
   );
 }

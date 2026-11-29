@@ -311,11 +311,10 @@ describe('Plan items: one save, one archive (migration 019)', () => {
     expect(await one(tx, 'select bill_archived, bill_paused, is_hidden from categories where id=2')).toMatchObject({ bill_archived: true, bill_paused: true, is_hidden: true });
     expect(await num(tx, 'select count(*) from bill_payments where category_id=2')).toBe(hist);
   }));
-  it('refuses, with the reason and without changing anything: debt still owed, overspending, overdue payment, linked card', () => sandbox(async (tx) => {
+  it('refuses, with the reason and without changing anything: debt still owed, overspending, linked card (an unpaid payment no longer blocks — see below)', () => sandbox(async (tx) => {
     const before = JSON.stringify(await rows(tx, 'select id, assigned_amount, is_hidden, bill_archived from categories order by id'));
     await fails(tx, `select fos_archive_item(5, '2026-11-10')`, [], /still owes/);
     await fails(tx, `select fos_archive_item(8, '2026-11-10')`, [], /overspent/);
-    await fails(tx, `select fos_archive_item(4, '2026-11-10')`, [], /unpaid payment due/);
     await fails(tx, `select fos_archive_item(6, '2026-11-10')`, [], /credit card/);
     expect(JSON.stringify(await rows(tx, 'select id, assigned_amount, is_hidden, bill_archived from categories order by id'))).toBe(before);
   }));
@@ -334,6 +333,40 @@ describe('Plan items: one save, one archive (migration 019)', () => {
     expect(await avail(tx, 10)).toBe(900); expect(await rtaOf(tx)).toBeCloseTo(rta - 900, 2);
     await archive(tx, 10);
     await fails(tx, `select fos_restore_item(10, $1, null)`, [(await rtaOf(tx)) + 1], /Ready to Assign/);
+  }));
+
+  it('an overdue / unpaid scheduled item archives (migration 021): the schedule is cancelled, nothing is marked paid, no transaction is created, history is kept', () => sandbox(async (tx) => {
+    const pays = await num(tx, 'select count(*) from bill_payments'), txns = await num(tx, 'select count(*) from transactions'), banks = await num(tx, 'select sum(balance) from accounts');
+    const r = await archive(tx, 4); // Streaming: due 2026-10-27, unpaid
+    expect(r.cancelled).toBe(1);
+    expect(await one(tx, 'select is_hidden, bill_archived, bill_paused from categories where id=4')).toMatchObject({ is_hidden: true, bill_archived: true, bill_paused: true });
+    expect(await num(tx, 'select count(*) from bill_payments')).toBe(pays); expect(await num(tx, 'select count(*) from transactions')).toBe(txns);
+    expect(await num(tx, 'select sum(balance) from accounts')).toBeCloseTo(banks, 2);
+  }));
+  it('money held by the archived item can be moved to another active item in the same step (or returned to Ready to Assign)', () => sandbox(async (tx) => {
+    const rta = await rtaOf(tx), dest = await avail(tx, 7);
+    const r = await one(tx, `select to_jsonb(fos_archive_item(10, '2026-11-10', 7)) as r`).then((x) => x.r); // Vacation Fund holds $900 → Groceries
+    expect(r.returned).toBe(900); expect(r.moved_to).toBe(7);
+    expect(await avail(tx, 7)).toBeCloseTo(dest + 900, 2); expect(await avail(tx, 10)).toBe(0); expect(await rtaOf(tx)).toBeCloseTo(rta, 2); // Ready to Assign unchanged
+    await fails(tx, `select fos_archive_item(2, '2026-11-10', 10)`, [], /choose an active item/); // an archived destination is refused
+    await fails(tx, `select fos_archive_item(2, '2026-11-10', 2)`, [], /choose an active item/);
+  }));
+  it('restoring never recreates old overdue payments: repeating resumes at the next occurrence, a cancelled one-time payment is not revived', () => sandbox(async (tx) => {
+    await archive(tx, 4); // Streaming, monthly, was due 2026-10-27
+    await tx.query(`select fos_restore_item(4, 0, null, '2026-11-10')`);
+    expect(await one(tx, 'select due_date::text as d, is_hidden, bill_archived, bill_paused from categories where id=4')).toMatchObject({ d: '2026-11-27', is_hidden: false, bill_archived: false, bill_paused: false });
+    expect(await num(tx, 'select count(*) from bill_payments where category_id=4')).toBe(0); // not marked paid
+    await tx.query(`update categories set is_repeating=false, due_date='2026-10-01', bill_amount=40 where id=3`); // a one-time bill that is now past
+    await archive(tx, 3); await tx.query(`select fos_restore_item(3, 0, null, '2026-11-10')`);
+    expect(await one(tx, 'select due_date, is_repeating, bill_amount, is_hidden from categories where id=3')).toMatchObject({ due_date: null, is_repeating: false, bill_amount: null, is_hidden: false });
+    await tx.query(`update categories set is_repeating=false, due_date='2026-12-20', bill_amount=40 where id=3`); // still in the future: kept
+    await archive(tx, 3); await tx.query(`select fos_restore_item(3, 0, null, '2026-11-10')`);
+    expect((await one(tx, 'select due_date::text as d from categories where id=3')).d).toBe('2026-12-20');
+  }));
+  it('an archived item is excluded from active money: it holds nothing and its funding goal no longer counts', () => sandbox(async (tx) => {
+    await archive(tx, 2); // Electric: $80 held, target 120
+    expect(await avail(tx, 2)).toBe(0);
+    expect((await one(tx, 'select is_hidden from categories where id=2')).is_hidden).toBe(true); // every active total filters on is_hidden
   }));
 
   const save = (tx, o) => num(tx, `select fos_save_item($1::jsonb)`, [JSON.stringify(o)]);

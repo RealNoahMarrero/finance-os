@@ -372,6 +372,11 @@ export const saveItem = async (i: SaveItemInput): Promise<string> => {
   return S(ok(await supabase.rpc('fos_save_item', { p })));
 };
 /** Returns the amount (cents) that went back to Ready to Assign. The server refuses, with the reason, when archiving would hide something unfinished. */
-export const archiveItem = async (id: string, today: string): Promise<number> => cents((ok(await supabase.rpc('fos_archive_item', { cat: Number(id), today })) as Row).returned);
-export const restoreItem = async (id: string, reassign = 0, resume?: string) => { ok(await supabase.rpc('fos_restore_item', { cat: Number(id), reassign: dollars(reassign), resume: resume ?? null })); };
+export interface ArchiveResult { returned: number; cancelled: number; movedTo?: string }
+/** Archive: cancels the schedule (nothing is paid or recorded), releases the item's money to Ready to Assign or to `moveTo` (migration 021). */
+export const archiveItem = async (id: string, today: string, moveTo?: string): Promise<ArchiveResult> => {
+  const r = ok(await supabase.rpc('fos_archive_item', { cat: Number(id), today, move_to: moveTo ? Number(moveTo) : null })) as Row;
+  return { returned: cents(r.returned), cancelled: Number(r.cancelled ?? 0), movedTo: r.moved_to ? S(r.moved_to) : undefined };
+};
+export const restoreItem = async (id: string, reassign = 0, resume?: string) => { ok(await supabase.rpc('fos_restore_item', { cat: Number(id), reassign: dollars(reassign), resume: resume ?? null, today: todayISO() })); };
 void diffDays;

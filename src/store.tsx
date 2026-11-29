@@ -61,7 +61,7 @@ interface Store {
   setBillPaused: (billId: string, paused: boolean, resume?: string) => Promise<boolean>;
   /** One item = a category plus an optional schedule. Create, edit and archive are single atomic operations. */
   saveItem: (i: db.SaveItemInput) => Promise<string | undefined>;
-  archiveItem: (id: string) => Promise<number | undefined>;
+  archiveItem: (id: string, moveTo?: string) => Promise<db.ArchiveResult | undefined>;
   restoreItem: (id: string, reassign?: number, resume?: string) => Promise<boolean>;
   updateBill: (billId: string, patch: db.BillPatch) => Promise<boolean>;
   receiveIncome: (incomeId: string, opts: { date: string; amount: number; accountId: string }) => Promise<boolean>;
@@ -182,7 +182,7 @@ export function StoreProvider({ children, email }: { children: ReactNode; email:
   const setNotes: Store['setNotes'] = useCallback(async (id, n) => (await run(() => db.setCategoryNotes(id, n))).ok, [run]);
   const unpayPartial: Store['unpayPartial'] = useCallback(async (txn, del) => (await run(() => db.unpayPartial(txn, del))).ok, [run]);
   const saveItem: Store['saveItem'] = useCallback(async (i) => { const r = await run(() => db.saveItem(i)); return r.ok ? r.value : undefined; }, [run]);
-  const archiveItem: Store['archiveItem'] = useCallback(async (id) => { const r = await run(() => db.archiveItem(id, todayISO())); return r.ok ? r.value : undefined; }, [run]);
+  const archiveItem: Store['archiveItem'] = useCallback(async (id, moveTo) => { const r = await run(() => db.archiveItem(id, todayISO(), moveTo)); return r.ok ? r.value : undefined; }, [run]);
   const restoreItem: Store['restoreItem'] = useCallback(async (id, reassign = 0, resume) => (await run(() => db.restoreItem(id, reassign, resume))).ok, [run]);
   const setBillPaused: Store['setBillPaused'] = useCallback(async (id, paused, resume) => (await run(() => db.setBillPaused(id, paused, resume))).ok, [run]);
   const updateCategory: Store['updateCategory'] = useCallback(async (id, p) => (await run(() => db.updateCategory(id, p))).ok, [run]);
