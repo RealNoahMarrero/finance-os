@@ -24,14 +24,15 @@ export function AccountIcon({ type }: { type: Account['type'] }) {
 export const catIconFor = (c?: Category | null) => (c ? <CatIcon k={c.icon} /> : <Wallet />);
 
 /** $1,234.56 with softened cents. Size comes from the parent's font-size. */
-export function Money({ v, sign, className, cents = true, tone }: { v: number; sign?: boolean; className?: string; cents?: boolean; tone?: 'auto' }) {
+/** A money value, always exact to the cent. tone='auto' colours by sign (green +, red −). `cents` is ignored: amounts are never rounded. */
+export function Money({ v, sign, className, tone }: { v: number; sign?: boolean; className?: string; cents?: boolean; tone?: 'auto' }) {
   const neg = v < 0;
   const abs = Math.abs(v);
   const dollars = Math.floor(abs / 100).toLocaleString('en-US');
   const cc = String(abs % 100).padStart(2, '0');
   return (
     <span className={cn('money', tone === 'auto' && (neg ? 'neg' : v > 0 ? 'pos' : ''), className)}>
-      {neg ? '−' : sign && v > 0 ? '+' : ''}${dollars}{cents && <span className="cents">.{cc}</span>}
+      {neg ? '−' : sign && v > 0 ? '+' : ''}${dollars}<span className="cents">.{cc}</span>
     </span>
   );
 }

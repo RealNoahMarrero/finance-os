@@ -26,6 +26,7 @@ export type Modal =
   | { type: 'credit-reported'; id?: string; accountId?: string }
   | { type: 'debt-edit'; categoryId: string }
   | { type: 'menu' }
+  | { type: 'quick' }
   | { type: 'forecast-detail' };
 
 export interface Toast { id: number; text: string; undo?: () => void; tone?: 'error' }

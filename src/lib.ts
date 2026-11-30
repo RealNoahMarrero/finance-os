@@ -60,7 +60,8 @@ const nf = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFra
 const nf0 = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 export const money = (c: number, opts: { sign?: boolean; cents?: boolean } = {}) => {
   const abs = Math.abs(c) / 100;
-  const body = opts.cents === false ? nf0.format(Math.round(abs)) : nf.format(abs);
+  // Always exact to the cent: money in Finances is never rounded for display (only chart axes use `compact`). `cents` is kept for old call sites.
+  void nf0; const body = nf.format(abs);
   const s = c < 0 ? '−' : opts.sign && c > 0 ? '+' : '';
   return `${s}$${body}`;
 };

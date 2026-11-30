@@ -34,7 +34,7 @@ describe('utilization math', () => {
     const [r] = cardRows(d, d.credit); const t = totals([r]);
     expect(r.pct).toBe(114.9); expect(r.available).toBe(0); expect(r.overBy).toBe(4469); expect(r.verified).toBe(false);
     expect(t.pct).toBe(114.9); expect(t.available).toBe(0);
-    expect(totalsCaveats(t).join(' ')).toMatch(/reconciled/); expect(totalsCaveats(t).join(' ')).toMatch(/over the limit/);
+    expect(totalsCaveats(t).join(' ')).not.toMatch(/reconciled/); expect(totalsCaveats(t).join(' ')).toMatch(/over the limit/); // reconciliation reminders no longer appear on Credit
   });
   it('no eligible cards → no utilization, with an explanation', () => {
     const d = mk([acct('1', 'X', 1000, undefined)]);

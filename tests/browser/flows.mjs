@@ -33,6 +33,8 @@ const click = async (page, text, sel = 'button, a, [role=button]') => {
 };
 const toastText = (page) => page.evaluate(() => [...document.querySelectorAll('.toast')].map((t) => t.innerText).join(' | '));
 async function test(name, fn) {
+  if (process.env.TRACE) console.error('> ' + name);
+  if (process.env.ONLY && !new RegExp(process.env.ONLY).test(name)) return;
   const page = await fresh();
   try { await fn(page); if (page.errors.length) throw new Error('page errors: ' + page.errors.join('; ')); results.push([name, true]); }
   catch (e) { results.push([name, false, String(e.message).slice(0, 300)]); }
@@ -57,22 +59,21 @@ await test('cover overspending moves budget money only', async (page) => {
   if (before[0].b !== after[0].b) throw new Error('bank balances changed');
 });
 await test('Pay an upcoming bill (Electric) records the payment', async (page) => {
-  await go(page, '/');
-  await click(page, 'Electric details');
-  const body = await page.evaluate(() => document.querySelector('[role=dialog]')?.innerText ?? '');
-  if (!/Electric/.test(body)) throw new Error('bill sheet did not open');
+  await go(page, '/plan'); await page.evaluate(() => [...document.querySelectorAll('[data-testid=plan-row]')].find((x) => x.querySelector('.li-title').innerText.trim() === 'Electric').click()); await sleep(500);
+  const body = await page.evaluate(() => document.querySelector('[data-testid=item-detail]')?.innerText ?? '');
+  if (!/Electric/.test(body) || !/Record payment/.test(body)) throw new Error('item detail did not open');
 });
 await test('old links still resolve (#/plan/forecast, #/credit)', async (page) => {
   await go(page, '/plan/forecast'); let t = await page.evaluate(() => document.body.innerText); if (!/Forecast/.test(t)) throw new Error('forecast');
-  await go(page, '/credit'); t = await page.evaluate(() => document.body.innerText); if (!/latest score/i.test(t)) throw new Error('credit');
+  await go(page, '/credit'); t = await page.evaluate(() => document.body.innerText); if (!/Total utilization/i.test(t)) throw new Error('credit');
 });
 await test('phone: More menu reaches Accounts, Insights and Settings', async () => {
   const page = await fresh({ width: 390, height: 844, isMobile: true, hasTouch: true });
   try {
     await go(page, '/'); await click(page, 'More');
-    const t = await page.evaluate(() => document.querySelector('[role=dialog]').innerText); for (const w of ['Insights', 'Settings']) if (!t.includes(w)) throw new Error(`${w} missing from More`);
+    const t = await page.evaluate(() => document.querySelector('[role=dialog]').innerText); for (const w of ['Expected income', 'Credit', 'Activity', 'Insights', 'Settings']) if (!t.includes(w)) throw new Error(`${w} missing from More`);
     await page.keyboard.press('Escape'); await sleep(300);
-    const bar = await page.evaluate(() => document.querySelector('nav.tabbar').innerText); for (const w of ['Home', 'Activity', 'Plan', 'Accounts']) if (!bar.includes(w)) throw new Error(`${w} missing from the bottom bar`);
+    const bar = await page.evaluate(() => document.querySelector('nav.tabbar').innerText); for (const w of ['Home', 'Plan', 'Accounts', 'Calendar']) if (!bar.includes(w)) throw new Error(`${w} missing from the bottom bar`);
     results.push(['phone: More menu reaches Accounts, Insights and Settings', true]);
   } catch (e) { results.push(['phone: More menu reaches Accounts, Insights and Settings', false, e.message]); }
   await page.close();
@@ -83,7 +84,8 @@ await test('settings export control and theme switch exist', async (page) => {
 });
 
 const setVal = (page, sel, v) => page.evaluate((sel, v) => { const el = document.querySelector(sel); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); }, sel, v);
-const openCarLoan = async (page) => { await go(page, '/'); await click(page, 'Car Loan details'); await click(page, 'Record payment', '[data-testid=record-payment]'); };
+const openItem = async (page, name) => { await go(page, '/plan'); await page.evaluate((n) => [...document.querySelectorAll('[data-testid=plan-row]')].find((x) => x.querySelector('.li-title').innerText.trim() === n).click(), name); await sleep(500); };
+const openCarLoan = async (page) => { await openItem(page, 'Car Loan'); await click(page, 'Record payment', '[data-testid=record-payment]'); };
 
 await test('PAY (record): one atomic payment — account, envelope, debt, due date; a double-click records it once', async (page) => {
   await openCarLoan(page);
@@ -123,13 +125,12 @@ await test('PAY (paid elsewhere): marks paid, no transaction, balances untouched
 });
 await test('missed payments: one Car Loan row with a count, expandable, and Home shows one alert', async (page) => {
   await go(page, '/plan');
-  const t = await page.evaluate(() => document.body.innerText); if (!/2 payments missed/.test(t)) throw new Error('no missed count on Plan');
+  const t = await page.evaluate(() => document.body.innerText); if (!/2 payments overdue/.test(t)) throw new Error('no missed count on Plan');
   if ((t.match(/Car Loan/g) || []).length > 2) throw new Error('Car Loan appears as several rows');
   await go(page, '/'); const h = await page.evaluate(() => document.querySelector('[data-testid=attention]').innerText);
-  if (/Car Loan/.test(h) || /Client refund/.test(h)) throw new Error('missed bills / overdue income are repeated in Needs attention: ' + h.slice(0, 160));
+  if ((h.match(/Car Loan/g) || []).length !== 1 || /Client refund/.test(h)) throw new Error('Needs attention should list the overdue Car Loan once and no income: ' + h.slice(0, 200));
   if (!/Gas is over by/.test(h)) throw new Error('overspent item missing from Needs attention: ' + h.slice(0, 160));
-  const up = await page.evaluate(() => [...document.querySelectorAll('.group-h')].map((x) => x.innerText).join('|') + document.body.innerText);
-  if (!/2 missed/.test(up)) throw new Error('missed count missing from Upcoming');
+  // Upcoming bills now live in Plan and Calendar (Home lists only what needs attention)
 });
 await test('SCHEDULED: a future-dated expense changes no balance until its date', async (page) => {
   await go(page, '/'); await click(page, 'Add transaction');
@@ -150,44 +151,39 @@ await test('SCHEDULED: opening the app on/after the date posts it exactly once',
   if (a.st !== 'posted' || Math.abs(Number(a.b) - (b0 - 12.5)) > 0.001) throw new Error(JSON.stringify([b0, a]));
 });
 
-await test('HOME: Expected income section shows totals, overdue confirmation, status, and links to the full view', async (page) => {
+await test('HOME: Ready to assign leads; projected (RTA + guaranteed income, 30 days) is separate and links to Expected income', async (page) => {
   await go(page, '/');
-  const t = await page.evaluate(() => document.querySelector('[data-testid=ov-income]').innerText);
-  for (const w of ['Acme Payroll', 'Freelance invoice', 'Client refund', 'Guaranteed', 'Anticipated', 'Confirm', 'awaiting confirmation', 'originally Nov 5']) if (!t.includes(w)) throw new Error(`missing "${w}"`);
-  const total = await page.evaluate(() => document.querySelector('[data-testid=ov-income-total]').innerText);
-  if (!/\$5,870/.test(total)) throw new Error('30-day pending total ' + total); // paychecks 4,820 + invoice 900 + the overdue $150 refund, shown as arriving today
-  const rta = await page.evaluate(() => document.querySelector('[data-testid=ov-rta-value]').innerText);
-  if (!/\$3,645/.test(rta)) throw new Error('Ready to Assign changed: ' + rta);
-  const before = await page.evaluate(() => location.hash);
-  await click(page, 'View all', '[data-testid=ov-income-all]'); const after = await page.evaluate(() => location.hash);
-  if (!/view=income/.test(after)) throw new Error('link went to ' + after);
+  const v = await page.evaluate(() => ({ rta: document.querySelector('[data-testid=ov-rta-value]').innerText, cls: document.querySelector('[data-testid=ov-rta-value]').className, proj: document.querySelector('[data-testid=ov-projected]').innerText, g: document.querySelector('[data-testid=ov-income-g]').innerText, cash: document.querySelector('[data-testid=ov-cash]').innerText }));
+  if (!/\$3,645\.15/.test(v.rta) || !/pos/.test(v.cls)) throw new Error('Ready to Assign (exact, green): ' + JSON.stringify(v));
+  if (!/\$4,820\.00/.test(v.g) || !/\$8,465\.15/.test(v.proj)) throw new Error('projection = RTA + guaranteed pending: ' + JSON.stringify(v));
+  if (!/\$7,360\.15/.test(v.cash)) throw new Error('cash line: ' + v.cash);
+  await page.evaluate(() => document.querySelector('[data-testid=ov-income]').click()); await sleep(400);
+  if (!/#\/income/.test(await page.evaluate(() => location.hash))) throw new Error('link to Expected income');
 });
-await test('HOME: Expected income empty state, and mobile layout does not overflow', async () => {
-  const page = await fresh({ width: 390, height: 844, isMobile: true, hasTouch: true });
+await test('HOME (phone): Ready to assign and accounts visible without overflow; empty expected income keeps projection = RTA', async () => {
+  const page = await fresh({ width: 390, height: 844, isMobile: true, hasTouch: true }); const name = 'HOME (phone): Ready to assign and accounts visible without overflow; empty expected income keeps projection = RTA';
   try {
     await sql(`update projected_income set status='cancelled'`);
-    await go(page, '/'); const t = await page.evaluate(() => document.querySelector('[data-testid=ov-income]').innerText);
-    if (!/Nothing expected in the next 30 days/.test(t) || !/Add/.test(t)) throw new Error('empty state: ' + t.slice(0, 100));
-    const over = await page.evaluate(() => document.documentElement.scrollWidth > 392); if (over) throw new Error('horizontal overflow on phone');
-    results.push(['HOME: Expected income empty state, and mobile layout does not overflow', true]);
-  } catch (e) { results.push(['HOME: Expected income empty state, and mobile layout does not overflow', false, e.message]); }
+    await go(page, '/'); const m = await page.evaluate(() => ({ over: document.documentElement.scrollWidth > 392, rta: document.querySelector('[data-testid=ov-rta-value]').innerText, proj: document.querySelector('[data-testid=ov-projected]').innerText, top: document.querySelector('[data-testid=ov-rta-value]').getBoundingClientRect().top }));
+    if (m.over || m.rta !== m.proj || m.top > 300) throw new Error(JSON.stringify(m));
+    results.push([name, true]);
+  } catch (e) { results.push([name, false, e.message]); }
   await page.close();
 });
-
-await test('INCOME: an overdue entry is awaiting confirmation (dated today, original date kept) and confirming it records it once', async (page) => {
-  await go(page, '/');
-  const t = await page.evaluate(() => document.querySelector('[data-testid=ov-income]').innerText);
-  if (!/Awaiting confirmation · originally Nov 5/.test(t)) throw new Error('overdue label missing: ' + t.slice(0, 160));
+await test('INCOME page: projected = actual + expected, shown separately; anticipated only when chosen; confirming an overdue entry records it once', async (page) => {
+  await go(page, '/income');
+  const v = () => page.evaluate(() => ({ rta: document.querySelector('[data-testid=proj-rta]').innerText, exp: document.querySelector('[data-testid=proj-expected]').innerText, tot: document.querySelector('[data-testid=proj-total]').innerText, body: document.body.innerText }));
+  let x = await v(); if (!/\$3,645\.15/.test(x.rta) || !/\$4,820\.00/.test(x.exp) || !/\$8,465\.15/.test(x.tot)) throw new Error('guaranteed only: ' + JSON.stringify(x).slice(0, 200));
+  if (!/Did it arrive\?/.test(x.body) || !/Client refund/.test(x.body) || !/Expected Nov 5/.test(x.body)) throw new Error('awaiting confirmation list');
+  await page.evaluate(() => document.querySelector('[data-testid=with-anticipated]').click()); await sleep(200);
+  x = await v(); if (!/\$5,870\.00/.test(x.exp) || !/\$9,515\.15/.test(x.tot)) throw new Error('with anticipated: ' + JSON.stringify(x).slice(0, 200));
   const [raw] = await sql(`select expected_date::text as d, status from projected_income where label='Client refund'`);
   if (raw.d !== '2026-11-05' || raw.status !== 'pending') throw new Error('stored entry was altered: ' + JSON.stringify(raw));
   const b0 = Number((await sql('select balance from accounts where id=1'))[0].balance);
-  await page.evaluate(() => [...document.querySelectorAll('[data-testid=ov-income] button')].find((b) => b.innerText.includes('Client refund')).click()); await sleep(500);
-  const sheet = await page.evaluate(() => document.querySelector('[role=dialog]').innerText); if (!/Awaiting confirmation/.test(sheet) || !/Originally/.test(sheet)) throw new Error('sheet lacks pending info');
+  await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.innerText.includes('Client refund')).click()); await sleep(500);
   await click(page, 'Mark as received'); await click(page, 'Record income');
   const [a] = await sql(`select (select balance from accounts where id=1) as b, (select status from projected_income where label='Client refund') as st`);
   if (a.st !== 'received' || Math.abs(Number(a.b) - (b0 + 150)) > 0.001) throw new Error(JSON.stringify(a));
-  await go(page, '/'); const total = await page.evaluate(() => document.querySelector('[data-testid=ov-income-total]').innerText);
-  if (!/\$5,720/.test(total)) throw new Error('pending total after confirming: ' + total);
 });
 
 
@@ -251,7 +247,7 @@ await test('PLAN: archive is refused with the reason (debt still owed); restore 
   const [r] = await sql(`select is_hidden, assigned_amount::float v from categories where name='Dining Out'`); if (r.is_hidden || r.v !== 0) throw new Error('restore: ' + JSON.stringify(r));
 });
 await test('PLAN: a partial payment shows what was paid and what remains, and does not clear the obligation', async (page) => {
-  await go(page, '/'); await click(page, 'Electric details'); await click(page, 'Record payment', '[data-testid=record-payment]'); await sleep(300);
+  await openItem(page, 'Electric'); await click(page, 'Record payment', '[data-testid=record-payment]'); await sleep(300);
   await setVal(page, '#pay-amt', '50'); await sleep(200);
   await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => /^Pay \$50/.test(b.innerText.trim())).click()); await sleep(1000);
   const [p] = await sql(`select (select due_date::text from categories where name='Electric') d, (select count(*) from bill_payments where category_id=(select id from categories where name='Electric')) bp`);
@@ -263,7 +259,7 @@ await test('MOVE MONEY: budget movement never changes a bank balance; an account
   await go(page, '/plan'); const banks = (await sql('select sum(balance) b from accounts'))[0].b;
   await sql(`select fos_move_money(7, 9, 20)`).catch(() => null);
   await page.evaluate(() => document.querySelector('[data-testid=plan-move]').click()); await sleep(400);
-  const t = await page.evaluate(() => document.querySelector('[role=dialog]').innerText); if (!/Nothing changes in your bank accounts/i.test(t)) throw new Error('move sheet lacks the bank-account note');
+  const t = await page.evaluate(() => document.querySelector('[role=dialog]').innerText); if (!/bank balances don/i.test(t)) throw new Error('move sheet lacks the bank-account note');
   if ((await sql('select sum(balance) b from accounts'))[0].b !== banks) throw new Error('banks changed');
 });
 await test('DEEP LINKS: earlier addresses land on the matching screen', async (page) => {
@@ -274,8 +270,8 @@ await test('DEEP LINKS: earlier addresses land on the matching screen', async (p
 
 await test('ACCOUNTS: balances list, and reconciling records one visible adjustment', async (page) => {
   await go(page, '/accounts'); const t = await page.evaluate(() => document.body.innerText);
-  for (const n of ['Everyday Checking', 'Rewards Visa', 'Car Loan']) if (!t.includes(n)) throw new Error(`${n} missing from Accounts`);
-  await go(page, '/accounts/1'); await click(page, 'Reconcile');
+  for (const n of ['Everyday Checking', 'Rewards Visa']) if (!t.includes(n)) throw new Error(`${n} missing from Accounts`);
+  await go(page, '/accounts/1'); await click(page, 'Update balance', '[data-testid=update-balance]');
   await page.type('#act', '4800.00'); await click(page, 'Preview difference'); await click(page, 'Record adjustment'); await sleep(900);
   const [a] = await sql(`select (select balance::float from accounts where id=1) b, (select count(*) from transactions where is_adjustment and account_id=1 and payee='Reconciliation adjustment' and amount=20.15) adj`);
   if (a.b !== 4800 || Number(a.adj) < 1) throw new Error(JSON.stringify(a));
@@ -286,19 +282,12 @@ await test('APPEARANCE: light, dark and automatic are all available and persist'
   const labels = await page.evaluate(() => [...document.querySelectorAll('.theme-seg button')].map((b) => b.innerText.trim())); if (!labels.includes('Auto')) throw new Error('no Auto option');
 });
 
-await test('HOME: two summary areas, an action row beneath them, and distinct sections', async (page) => {
+await test('HOME: Ready to assign first, quick Move money and Plan, accounts with large balances; no net worth, reconciliation banner or long bill list', async (page) => {
   await go(page, '/');
-  const m = await page.evaluate(() => {
-    const stats = [...document.querySelectorAll('.home-top .stat')]; const act = document.querySelector('.home-actions'); const tops = stats.map((s) => s.getBoundingClientRect().bottom);
-    return { n: stats.length, text: stats.map((s) => s.innerText).join(' | '), inlineLinks: document.querySelectorAll('.stat a, .stat button').length, below: act && act.getBoundingClientRect().top >= Math.max(...tops) - 1,
-      primary: document.querySelector('[data-testid=ov-rta-action]').classList.contains('primary'), plan: document.querySelector('[data-testid=ov-open-plan]').classList.contains('primary'),
-      heads: [...document.querySelectorAll('.section-h h2')].map((h) => h.innerText.replace(/\d+$/, '').trim()) };
-  });
-  if (m.n !== 2 || /Due in 14 days/i.test(m.text)) throw new Error('summary cards: ' + m.text);
-  if (!/Cash & savings/i.test(m.text) || !/Ready to assign/i.test(m.text)) throw new Error('missing summary: ' + m.text);
-  if (m.inlineLinks !== 0) throw new Error('inline links remain inside the summary cards');
-  if (!m.below || !m.primary || m.plan) throw new Error('action row: ' + JSON.stringify(m));
-  for (const h of ['Upcoming', 'Needs attention', 'Expected income', 'Accounts']) if (!m.heads.includes(h)) throw new Error(`section "${h}" missing: ${m.heads}`);
+  const m = await page.evaluate(() => ({ text: document.body.innerText, accts: [...document.querySelectorAll('[data-testid=home-accounts] .acct-row')].length, move: document.querySelector('[data-testid=ov-rta-action]').classList.contains('primary'), plan: !!document.querySelector('[data-testid=ov-open-plan]') }));
+  if (/Net worth|not verified|Recent activity|Upcoming/i.test(m.text)) throw new Error('removed content is back');
+  if (m.accts !== 5 || !m.move || !m.plan) throw new Error(JSON.stringify(m).slice(0, 200));
+  await click(page, 'Move money', '[data-testid=ov-rta-action]'); if (!(await page.evaluate(() => /Move money/.test(document.querySelector('[role=dialog]')?.innerText ?? '')))) throw new Error('Move money');
 });
 await test('THEME: quick toggle in the sidebar switches light/dark at once, and from Automatic picks an explicit theme', async (page) => {
   await go(page, '/');
@@ -483,12 +472,12 @@ await test('CATEGORY search: type to filter, best match highlighted, Enter/Tab a
 
 await test('RECONCILE: a negative actual balance can be entered; positive → negative → zero → positive land exactly on target; history is kept', async (page) => {
   const rec = async (v) => {
-    await go(page, '/accounts/1'); await click(page, 'Reconcile'); await page.type('#act', v); await click(page, 'Preview difference');
+    await go(page, '/accounts/1'); await click(page, 'Update balance', '[data-testid=update-balance]'); await page.type('#act', v); await click(page, 'Preview difference');
     await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => /Record adjustment|Mark reconciled/.test(b.innerText)).click()); await sleep(1000);
     return (await sql('select balance::float b from accounts where id=1'))[0].b;
   };
   const kept = Number((await sql(`select count(*) n from transactions where not coalesce(is_adjustment,false)`))[0].n);
-  const dis = await (async () => { await go(page, '/accounts/1'); await click(page, 'Reconcile'); await page.type('#act', '-'); const off = await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => /Preview difference/.test(b.innerText)).disabled); await page.keyboard.press('Escape'); await sleep(300); return off; })();
+  const dis = await (async () => { await go(page, '/accounts/1'); await click(page, 'Update balance', '[data-testid=update-balance]'); await page.type('#act', '-'); const off = await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => /Preview difference/.test(b.innerText)).disabled); await page.keyboard.press('Escape'); await sleep(300); return off; })();
   if (!dis) throw new Error('a lone minus sign should not be accepted');
   if (await rec('-128.38') !== -128.38) throw new Error('negative target not reached');
   const [adj] = await sql(`select type, amount::float a from transactions where is_adjustment and account_id=1 order by id desc limit 1`); if (adj.type !== 'Expense' || Math.abs(adj.a - 4948.53) > 0.001) throw new Error('adjustment: ' + JSON.stringify(adj));
@@ -501,7 +490,7 @@ await test('RECONCILE: a negative actual balance can be entered; positive → ne
 });
 
 await test('PLAN rows: a quiet Move money shortcut opens the one Move Money dialog with the item prefilled; Pay buttons are gone', async (page) => {
-  await go(page, '/'); await click(page, 'Electric details'); await sleep(300); if (!/Record payment/.test(await detail(page))) throw new Error('Home rows should open the item, where payments are managed');
+  await openItem(page, 'Electric'); await sleep(300); if (!/Record payment/.test(await detail(page))) throw new Error('Home rows should open the item, where payments are managed');
   await page.keyboard.press('Escape'); await sleep(300);
   const pays = async () => page.evaluate(() => [...document.querySelectorAll('button')].filter((b) => b.innerText.trim() === 'Pay').length);
   if (await pays()) throw new Error('Home still has Pay buttons');
@@ -623,7 +612,7 @@ await test('PAYMENT: a smaller amount asks with options; partial is tracked by e
 await test('PAYMENT: a partial can be undone from the item (the transaction is kept unless chosen)', async (page) => {
   await addTxn(page, { amount: 50, payee: 'Power Co', cat: 'Electric' }); await page.evaluate(() => document.querySelector('[data-testid=pay-choice-partial]').click()); await click(page, 'Confirm', '[data-testid=advance-due]'); await sleep(900);
   const n0 = await nTxn();
-  await go(page, '/'); await click(page, 'Electric details'); await click(page, 'Record payment', '[data-testid=record-payment]');
+  await openItem(page, 'Electric'); await click(page, 'Record payment', '[data-testid=record-payment]');
   await click(page, 'Undo', '[data-testid=undo-partial]'); await click(page, 'Undo payment', '[data-testid=undo-partial-confirm]'); await sleep(900);
   const [p] = await sql(`select (select count(*) from bill_partials) bp`); if (Number(p.bp) !== 0 || await nTxn() !== n0) throw new Error('undo: ' + JSON.stringify(p));
 });
@@ -711,8 +700,8 @@ await test('ARCHIVE: an overdue scheduled item archives without resolving the pa
   await go(page, '/plan?filter=archived'); await click(page, 'Restore'); await sleep(1000);
   const [r] = await sql(`select due_date::text d, is_hidden, bill_archived from categories where name='Streaming'`); if (r.is_hidden || r.d !== '2026-11-27') throw new Error('restore: ' + JSON.stringify(r));
   const [pp] = await sql(`select count(*) n from bill_payments where category_id=4`); if (Number(pp.n) !== 0) throw new Error('restore marked something paid');
-  await go(page, '/'); const row = await page.evaluate(() => { const r = [...document.querySelectorAll('[data-testid=home-upcoming] .rowx')].find((x) => /Streaming/.test(x.innerText)); return r ? r.innerText : ''; });
-  if (!/Streaming/.test(row) || /overdue|missed|Was due/i.test(row)) throw new Error('restored item should be a normal upcoming payment: ' + row.slice(0, 160));
+  await go(page, '/plan'); const row = await page.evaluate(() => [...document.querySelectorAll('[data-testid=plan-row]')].find((x) => /Streaming/.test(x.innerText))?.innerText ?? '');
+  if (!/Due Nov 27/.test(row) || /overdue/i.test(row)) throw new Error('restored item should be a normal upcoming payment: ' + row.slice(0, 160));
 });
 await test('ARCHIVE: money held by the item can go to another item or back to Ready to Assign; Undo restores it', async (page) => {
   const rta = async () => Number((await sql(`select (select sum(balance) from accounts where type <> 'Credit Card') - (select sum(assigned_amount) from categories where not is_hidden) as r`))[0].r);
@@ -731,42 +720,6 @@ await test('ARCHIVE: money held by the item can go to another item or back to Re
   if (u.h || u.v !== 0 && u.v !== 900 || Math.abs(u.g - g0) > 0.001 && Math.abs(u.g - (g0 + 900)) > 0.001) throw new Error('undo: ' + JSON.stringify(u));
 });
 
-await test('HOME order: Cash & savings, Ready to assign, actions, Accounts, Expected income, Upcoming, Needs attention; no Recent activity', async (page) => {
-  await go(page, '/');
-  const m = await page.evaluate(() => {
-    const top = (el) => el.getBoundingClientRect(); const q = (s) => document.querySelector(s);
-    const heads = [...document.querySelectorAll('.section-h h2')].map((h) => ({ t: h.innerText.replace(/\d+$/, '').trim(), r: top(h) }));
-    const cards = [...document.querySelectorAll('.home-top .stat')].map((c) => c.querySelector('.eyebrow').innerText);
-    return { heads: heads.map((h) => h.t), cards, cash: q('[data-testid=ov-cash]').innerText, text: document.body.innerText,
-      secs: ['home-accounts', 'home-expected-income-section', 'home-upcoming', 'home-needs-attention'].map((id) => { const r = top(q(`[data-testid=${id}]`)); return { id, left: Math.round(r.left), top: Math.round(r.top) }; }),
-      actions: top(q('.home-actions')).top, grid: top(q('.home-grid')).top, stat: top(q('.home-top')).bottom };
-  });
-  if (m.cards.length !== 2 || !/cash & savings/i.test(m.cards[0]) || !/ready to assign|over-assigned/i.test(m.cards[1])) throw new Error('summary cards: ' + m.cards);
-  if (/Cash Wallet.*Savings.*Cash/.test(m.cards.join(' '))) throw new Error('Cash and Savings split');
-  if (m.heads.join('|') !== 'Accounts|Expected income|Upcoming|Needs attention') throw new Error('section order: ' + m.heads);
-  if (/Recent activity/i.test(m.text)) throw new Error('Recent activity is still on Home');
-  if (!(m.stat <= m.actions && m.actions < m.grid)) throw new Error('summary → actions → sections order');
-  const [a, e, u, n] = m.secs; // desktop: two columns read top-to-bottom, left then right
-  if (!(a.left === e.left && u.left === n.left && u.left > a.left && a.top < e.top && u.top < n.top)) throw new Error('desktop columns: ' + JSON.stringify(m.secs));
-  if (Math.abs(a.top - u.top) > 2) throw new Error('column tops are not level: ' + JSON.stringify(m.secs));
-  // actions still work
-  await click(page, 'Open plan', '[data-testid=ov-open-plan]'); await sleep(400); if (!/#\/plan/.test(await page.evaluate(() => location.hash))) throw new Error('Open plan');
-  await go(page, '/'); await click(page, 'Move money', '[data-testid=ov-rta-action]'); if (!(await page.evaluate(() => /Move money/.test(document.querySelector('[role=dialog]')?.innerText ?? '')))) throw new Error('Move money');
-});
-await test('HOME order (phone): one column in the exact order, no overflow', async () => {
-  const page = await fresh({ width: 390, height: 844, isMobile: true, hasTouch: true }); const name = 'HOME order (phone): one column in the exact order, no overflow';
-  try {
-    await go(page, '/');
-    const m = await page.evaluate(() => {
-      const els = ['[data-testid=ov-cash]', '[data-testid=ov-rta-value]', '.home-actions', '[data-testid=home-accounts]', '[data-testid=home-expected-income-section]', '[data-testid=home-upcoming]', '[data-testid=home-needs-attention]'].map((s) => document.querySelector(s).getBoundingClientRect());
-      return { tops: els.map((r) => Math.round(r.top)), lefts: els.slice(3).map((r) => Math.round(r.left)), over: document.documentElement.scrollWidth > innerWidth + 1, recent: /Recent activity/i.test(document.body.innerText) };
-    });
-    const t = m.tops; for (let i = 1; i < t.length; i++) if (t[i] <= t[i - 1]) throw new Error('order: ' + t);
-    if (new Set(m.lefts).size !== 1 || m.over || m.recent) throw new Error(JSON.stringify(m));
-    results.push([name, true]);
-  } catch (e) { results.push([name, false, e.message]); }
-  await page.close();
-});
 await test('SYSTEM BARS: theme-color follows the page background in light and dark; manifest is neutral', async (page) => {
   await go(page, '/'); const meta = () => page.evaluate(() => document.querySelector('meta[name=theme-color]').getAttribute('content'));
   const bg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);

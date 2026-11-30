@@ -23,7 +23,6 @@ export function Insights({ tab = 'overview' }: { tab?: 'overview' | 'forecast' |
     <nav className="view-tabs" aria-label="Insights views">
       <a href="#/insights" aria-current={tab === 'overview' ? 'page' : undefined}>Overview</a>
       <a href="#/insights/forecast" aria-current={tab === 'forecast' ? 'page' : undefined}>Forecast</a>
-      <a href="#/insights/credit" aria-current={tab === 'credit' ? 'page' : undefined}>Credit</a>
     </nav>
   );
   if (tab === 'forecast') return <div className="page"><PageHead title="Insights" sub="Forecast — a projection from the bills and income you’ve entered" />{tabs}{data.accounts.length ? <ForecastTab /> : <div className="card pad small muted">Add an account to see a forecast.</div>}</div>;

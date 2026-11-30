@@ -12,7 +12,8 @@ type Range = '30' | '90' | 'all';
 export function Transactions({ query }: { query: URLSearchParams }) {
   const { data, openModal } = useStore();
   const [q, setQ] = useState('');
-  const [kind, setKind] = useState<Kind>('all');
+  const [kind, setKind] = useState<Kind>(() => { const k = query.get('kind'); return k === 'income' || k === 'expense' || k === 'transfer' ? k : 'all'; });
+  const [showFilters, setShowFilters] = useState(false);
   const [range, setRange] = useState<Range>('90');
   const [acct, setAcct] = useState<string>('all');
   const [catSel, setCatSel] = useState<string>('all');
@@ -69,7 +70,7 @@ export function Transactions({ query }: { query: URLSearchParams }) {
         </div>
         <div className="c-cat small muted ellipsis">{t.type === 'transfer' ? 'Transfer' : txnCategoryLabel(data, t)}</div>
         <div className="c-date small muted">{sched ? `Posts ${fmtDate(t.date)}` : fmtDate(t.date)}</div>
-        <div className="right"><Money v={da.v} sign={t.type === 'income'} className={da.tone === 'pos' ? 'pos amt-md' : sched ? 'muted amt-md' : 'amt-md'} /></div>
+        <div className="right"><Money v={da.v} sign={da.v > 0 && t.type !== 'transfer'} className={cn(sched ? 'muted' : da.tone, 'amt-md')} /></div>
       </button>
     );
   };
@@ -79,18 +80,21 @@ export function Transactions({ query }: { query: URLSearchParams }) {
       <PageHead title="Activity" sub={`${posted.length} ${posted.length === 1 ? 'transaction' : 'transactions'}${range !== 'all' ? ` in the last ${range} days` : ''}`}
         actions={<><div className="search-wrap" style={{ width: 260 }}><Search /><input className="input search" style={{ height: 38 }} placeholder="Search activity" value={q} onChange={(e) => { setQ(e.target.value); setLimit(50); }} aria-label="Search transactions" /></div></>} />
 
-      <div className="row gap12" style={{ flexWrap: 'wrap', marginBottom: 14 }}>
-        <div style={{ overflowX: 'auto' }}><Seg value={kind} onChange={(v) => { setKind(v); setLimit(50); }} options={[{ v: 'all', label: 'All' }, { v: 'expense', label: 'Spending' }, { v: 'income', label: 'Income' }, { v: 'transfer', label: 'Transfers' }]} /></div>
+      <div className="act-tools">
+        <div className="seg-scroll"><Seg value={kind} onChange={(v) => { setKind(v); setLimit(50); }} options={[{ v: 'all', label: 'All' }, { v: 'expense', label: 'Spending' }, { v: 'income', label: 'Income' }, { v: 'transfer', label: 'Transfers' }]} /></div>
+        <button className={cn('chip m-only', showFilters && 'on')} aria-expanded={showFilters} onClick={() => setShowFilters((v) => !v)}>Filters{acct !== 'all' || catFilter || range !== '90' ? ' ·' : ''}</button>
+        <div className={cn('act-more', showFilters && 'open')}>
         <select className="select" style={{ width: 'auto', height: 36, fontSize: 13 }} value={acct} onChange={(e) => setAcct(e.target.value)} aria-label="Filter by account">
           <option value="all">All accounts</option>{data.accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
         <select className="select" style={{ width: 'auto', height: 36, fontSize: 13 }} value={catFilter ?? 'all'} onChange={(e) => { setCatSel(e.target.value); if (query.get('cat')) location.hash = '/activity'; }} aria-label="Filter by category">
           <option value="all">All categories</option>{data.categories.filter((c) => !c.hidden).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
         <Seg value={range} onChange={(v) => { setRange(v); setLimit(50); }} options={[{ v: '30', label: '30D' }, { v: '90', label: '90D' }, { v: 'all', label: 'All' }]} />
+        </div>
         {filtering ? <button className="chip" onClick={() => { setQ(''); setKind('all'); setAcct('all'); setCatSel('all'); setRange('90'); if (query.get('cat')) location.hash = '/activity'; }}>Clear{cat ? ` · ${cat.name}` : ''}<X /></button> : null}
       </div>
-      <div className="sum-row" style={{ marginBottom: 16 }}>
-        {[['Income', inc, 'pos'], ['Spending', -exp, ''], ['Net', inc - exp, inc - exp < 0 ? 'neg' : 'pos']].map(([l, v, tone]) => (
-          <div key={l as string}><div className="eyebrow">{l as string}</div><div className={`amt-lg num ${tone}`} style={{ marginTop: 2 }}><Money v={v as number} sign={l === 'Net'} cents={false} /></div></div>
+      <div className="sum-row d-only" style={{ marginBottom: 16 }}>
+        {[['Income', inc, 'pos'], ['Spending', -exp, 'neg'], ['Net', inc - exp, inc - exp < 0 ? 'neg' : 'pos']].map(([l, v, tone]) => (
+          <div key={l as string}><div className="eyebrow">{l as string}</div><div className={`amt-lg num ${tone}`} style={{ marginTop: 2 }}><Money v={v as number} sign={l === 'Net'} /></div></div>
         ))}
       </div>
 

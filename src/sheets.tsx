@@ -10,7 +10,7 @@ import { CatIcon, Callout, Money, Seg, Sheet, StatusPill, ThemeSwitch } from './
 import { exportEverything, newRequestId } from './db';
 import { ItemSheet, ItemAddSheet, ItemEditSheet, ArchiveItemSheet } from './itemSheets';
 import { CreditScoreSheet, CreditCardSheet, CreditReportedSheet } from './creditSheets';
-import { Gauge, Moon, Sun } from 'lucide-react';
+import { BarChart3, Coins, CreditCard, Gauge, Minus, Moon, Receipt, Shuffle, Sun } from 'lucide-react';
 
 const go = (path: string) => { location.hash = path; };
 
@@ -528,13 +528,15 @@ export function MoveSheet({ from: f0, to: t0, amount: a0 }: { from?: string; to?
       closeModal();
     } else setSaving(false);
   };
-  const fromHint = (i: PickItem) => (i.avail > 0 ? `${i.group} · available` : i.avail < 0 ? `${i.group} · overspent` : `${i.group} · empty`);
+  const fromHint = (i: PickItem) => (i.avail < 0 ? `${i.group} · overspent` : i.avail === 0 ? `${i.group} · empty` : i.group);
   const toHint = (i: PickItem) => (i.avail < 0 ? `${i.group} · overspent by ${money(-i.avail)}` : i.need > 0 ? `${i.group} · needs ${money(i.need)} more` : i.group);
-  const toItems = useMemo(() => all.filter((i) => i.id !== from).sort((x, y) => (y.need > 0 ? 1 : 0) - (x.need > 0 ? 1 : 0) || y.need - x.need), [all, from]);
-  const fromItems = useMemo(() => all.filter((i) => i.id !== to).sort((x, y) => (x.id === 'rta' ? -1 : y.id === 'rta' ? 1 : y.avail - x.avail)), [all, to]);
+  // Easy to scan: Ready to Assign first, then (To) items that still need money, (From) items that have money — each group A–Z.
+  const az = (x: PickItem, y: PickItem) => (x.id === 'rta' ? -1 : y.id === 'rta' ? 1 : x.name.localeCompare(y.name));
+  const toItems = useMemo(() => all.filter((i) => i.id !== from).sort((x, y) => (x.id === 'rta' ? -1 : y.id === 'rta' ? 1 : 0) || (y.need > 0 ? 1 : 0) - (x.need > 0 ? 1 : 0) || az(x, y)), [all, from]); // eslint-disable-line react-hooks/exhaustive-deps
+  const fromItems = useMemo(() => all.filter((i) => i.id !== to).sort((x, y) => (x.id === 'rta' ? -1 : y.id === 'rta' ? 1 : 0) || (y.avail > 0 ? 1 : 0) - (x.avail > 0 ? 1 : 0) || az(x, y)), [all, to]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <Sheet title="Move money" sub="Moves budget money between categories. Nothing changes in your bank accounts." onClose={closeModal}
+    <Sheet title="Move money" sub="Between Plan items — bank balances don’t change." onClose={closeModal}
       footer={<button className="btn primary lg" disabled={!valid || saving} onClick={go}>{valid ? `Move ${money(cents)}` : 'Move money'}</button>}>
       <form className="stack gap12" onSubmit={(e) => { e.preventDefault(); void go(); }}>
         <div className="field"><label>From</label>
@@ -859,7 +861,7 @@ export function ReconcileSheet({ id }: { id: string }) {
   const dr = drift(a);
 
   return (
-    <Sheet title={`Reconcile ${a.name}`} onClose={closeModal}
+    <Sheet title={`Update ${a.name} balance`} onClose={closeModal}
       footer={step === 1 ? <button className="btn primary lg" disabled={!entryOk} onClick={() => setStep(2)}>Preview difference</button>
         : step === 2 ? <><button className="btn" onClick={() => setStep(1)}>Back</button><button className="btn primary" disabled={saving} onClick={async () => { setSaving(true); const r = await reconcile(id, actual); if (r) { setResult(r); setStep(3); } setSaving(false); }}>{saving ? 'Saving…' : diff === 0 ? 'Mark reconciled' : 'Record adjustment'}</button></>
           : <><button className="btn" onClick={closeModal}>Done</button>{result?.adjustmentTxnId && <button className="btn primary" onClick={() => openModal({ type: 'txn', mode: 'view', id: result.adjustmentTxnId })}>View adjustment</button>}</>}>
@@ -1076,18 +1078,34 @@ export function AccountFoot() {
 }
 
 export function MenuSheet() {
-  const { closeModal, theme, setTheme, openModal, resolvedTheme, toggleTheme } = useStore();
+  const { closeModal, theme, setTheme, resolvedTheme, toggleTheme } = useStore();
   const link = (path: string, label: string, icon: React.ReactNode) => (
     <button className="rowx hover" onClick={() => { closeModal(); go(path); }}><span className="li-ico">{icon}</span><span className="li-title grow">{label}</span><ArrowRight size={16} className="muted" /></button>
   );
   return (
     <Sheet title="More" onClose={closeModal}>
-      <div className="group" style={{ marginBottom: 14 }}><button className="rowx hover" data-testid="theme-toggle-mobile" onClick={toggleTheme} aria-label={`Switch to ${resolvedTheme === 'dark' ? 'light' : 'dark'} mode`}><span className="li-ico">{resolvedTheme === 'dark' ? <Sun /> : <Moon />}</span><span className="li-title grow">{resolvedTheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}</span></button></div>
-      <div className="group">{link('/insights', 'Insights', <Eye />)}{link('/insights/forecast', 'Forecast', <Gauge />)}{link('/insights/credit', 'Credit', <Gauge />)}{link('/settings', 'Settings', <Wallet />)}</div>
-      <div className="group" style={{ marginTop: 14 }}>
-        <button className="rowx hover" onClick={() => openModal({ type: 'category-add' })}><span className="li-ico"><Plus /></span><span className="li-title grow">Add item to Plan</span><ArrowRight size={16} className="muted" /></button>
-        <button className="rowx hover" onClick={() => openModal({ type: 'cutover' })}><span className="li-ico"><Scale /></span><span className="li-title grow">Set opening balances</span><ArrowRight size={16} className="muted" /></button></div>
+      <div className="group">{link('/income', 'Expected income', <Coins />)}{link('/credit', 'Credit', <CreditCard />)}</div>
+      <div className="group" style={{ marginTop: 14 }}>{link('/activity', 'Activity', <Receipt />)}{link('/insights', 'Insights', <BarChart3 />)}{link('/insights/forecast', 'Forecast', <Gauge />)}{link('/settings', 'Settings', <Wallet />)}</div>
+      <div className="group" style={{ marginTop: 14 }}><button className="rowx hover" data-testid="theme-toggle-mobile" onClick={toggleTheme} aria-label={`Switch to ${resolvedTheme === 'dark' ? 'light' : 'dark'} mode`}><span className="li-ico">{resolvedTheme === 'dark' ? <Sun /> : <Moon />}</span><span className="li-title grow">{resolvedTheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}</span></button></div>
       <div style={{ marginTop: 18 }}><div className="label" style={{ marginBottom: 8 }}>Appearance</div><ThemeSwitch theme={theme} setTheme={setTheme} /></div>
+    </Sheet>
+  );
+}
+
+/** The phone's + button: one tap to the exact thing you want to record. */
+export function QuickSheet() {
+  const { closeModal, openModal } = useStore();
+  const opt = (label: string, sub: string, icon: React.ReactNode, cls: string, fn: () => void, testid: string) => (
+    <button className="quick-opt" data-testid={testid} onClick={fn}><span className={`quick-ico ${cls}`}>{icon}</span><span className="li-title">{label}</span><span className="xs muted">{sub}</span></button>
+  );
+  return (
+    <Sheet title="Add" onClose={closeModal}>
+      <div className="quick-grid">
+        {opt('Expense', 'Money spent', <Minus />, 'neg', () => openModal({ type: 'txn', mode: 'add' }), 'quick-expense')}
+        {opt('Income', 'Money received', <Plus />, 'pos', () => openModal({ type: 'txn', mode: 'add', prefill: { type: 'income' } }), 'quick-income')}
+        {opt('Transfer', 'Between accounts', <ArrowLeftRight />, '', () => openModal({ type: 'txn', mode: 'add', prefill: { type: 'transfer' } }), 'quick-transfer')}
+        {opt('Move money', 'Between Plan items', <Shuffle />, 'acc', () => openModal({ type: 'move' }), 'quick-move')}
+      </div>
     </Sheet>
   );
 }
@@ -1116,6 +1134,7 @@ export function SheetHost() {
     case 'credit-reported': return <CreditReportedSheet key={`${modal.id ?? 'new'}-${modal.accountId ?? ''}`} id={modal.id} accountId={modal.accountId} />;
     case 'debt-edit': return <ItemEditSheet key={modal.categoryId} id={modal.categoryId} />;
     case 'menu': return <MenuSheet />;
+    case 'quick': return <QuickSheet />;
     default: return null;
   }
 }

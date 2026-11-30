@@ -40,15 +40,17 @@ export function txnCategoryLabel(d: DataState, t: Txn, pov?: string) {
 
 /** The signed amount to draw for a row. Transfers are neither income nor spending: with an account
  *  point of view they show the real direction (credit cards invert, since paying a card lowers what you owe). */
-export function txnDisplayAmount(d: DataState, t: Txn, pov?: string) {
-  if (t.type === 'income') return { v: t.amount, tone: 'pos' as const };
-  if (t.type === 'expense') return { v: -t.amount, tone: '' as const };
-  if (!pov) return { v: t.amount, tone: '' as const, neutral: true };
+export function txnDisplayAmount(d: DataState, t: Txn, pov?: string): { v: number; tone: '' | 'pos' | 'neg'; neutral?: boolean } {
+  // Colour = meaning: income green, spending red, transfers and balance adjustments neutral (they are neither earned nor spent).
+  if (t.adjustment) return { v: t.type === 'income' ? t.amount : -t.amount, tone: '' };
+  if (t.type === 'income') return { v: t.amount, tone: 'pos' };
+  if (t.type === 'expense') return { v: -t.amount, tone: 'neg' };
+  if (!pov) return { v: t.amount, tone: '', neutral: true };
   const credit = d.allAccounts.find((a) => a.id === pov)?.type === 'credit';
   const out = pov === t.accountId;
   const inflow = out ? false : true;
   const v = credit ? (inflow ? -t.amount : t.amount) : (inflow ? t.amount : -t.amount);
-  return { v, tone: '' as const };
+  return { v, tone: '' };
 }
 
 export function TxnIcon({ t }: { t: Txn }) {
@@ -65,7 +67,7 @@ export function TxnRow({ t, full, onOpen, pov }: { t: Txn; full?: boolean; onOpe
   const acct = data.allAccounts.find((a) => a.id === t.accountId);
   const cat = txnCategoryLabel(data, t, pov);
   const da = txnDisplayAmount(data, t, pov);
-  const amt = <Money v={da.v} sign={t.type === 'income' || (t.type === 'transfer' && !!pov)} className={cn(da.tone === 'pos' && 'pos', 'amt-md')} />;
+  const amt = <Money v={da.v} sign={da.v > 0 && (t.type === 'income' || t.adjustment || (t.type === 'transfer' && !!pov))} className={cn(da.tone, 'amt-md')} />;
   
   if (!full) {
     return (

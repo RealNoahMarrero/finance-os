@@ -1,74 +1,81 @@
 import { useMemo, useState } from 'react';
 import { Archive, Bell, ChevronLeft, ChevronRight, Info, Pencil, Plus, Receipt, TrendingDown } from 'lucide-react';
 import { useStore } from '../store';
-import { envelope } from '../data';
+import { envelope, readyToAssign } from '../data';
 import {
   billOccurrences, buildForecast, cashEvents, expectedIncomeSummary, incomeOccurrences, shortfall, upcomingBills, type BillOcc,
 } from '../data';
 import { addDays, cn, compact, daysInMonth, diffDays, fmtDate, mon, money, monthKey, monthLabel, monthShift, parse, relDay, sum } from '../lib';
 import { Callout, Empty, Money, Seg, StatusPill } from '../ui';
 import { ForecastChart, ForecastLegend, type Scenario } from '../charts';
-import { billStatusPill } from '../shared';
+import { billStatusPill, PageHead } from '../shared';
 
-// ── Income ──────────────────────────────────────────────────
-export function IncomeTab() {
+// ── Expected income ─────────────────────────────────────────
+/** Expected income, kept simple: what you have to assign now, what is expected, and the projection — always shown separately. */
+export function IncomePage() {
   const { data, openModal } = useStore();
-  const [days, setDays] = useState(60);
-  // One calculation shared with Home: everything pending that arrives within the window, overdue (still unconfirmed) entries included.
-  const sum_ = expectedIncomeSummary(data, days);
-  const g = sum_.guaranteed, a = sum_.anticipated;
+  const [days, setDays] = useState(30);
+  const [withAnticipated, setWithAnticipated] = useState(false);
+  // Same rule as Home: every PENDING entry dated within the window; entries awaiting confirmation count as arriving today; received ones never count.
+  const s_ = expectedIncomeSummary(data, days);
+  const rta = readyToAssign(data);
+  const expected = s_.guaranteed + (withAnticipated ? s_.anticipated : 0);
+  const projected = rta + expected;
   const occ = incomeOccurrences(data, data.today, addDays(data.today, days)).filter((o) => !o.overdue);
-  const received = data.txns.filter((t) => t.type === 'income' && !t.adjustment && t.date <= data.today).slice(0, 4);
-  const waiting = sum_.overdue;
+  const received = data.txns.filter((t) => t.type === 'income' && !t.adjustment && t.date <= data.today).slice(0, 5);
+  const waiting = s_.overdue;
+  const certainty = (c: string) => (c === 'guaranteed' ? <span className="tag proj">Guaranteed</span> : <span className="tag dashed">Anticipated</span>);
   return (
-    <div className="fade-in">
-      <div className="row between" style={{ marginBottom: 14, gap: 12, flexWrap: 'wrap' }}>
-        <Seg value={String(days) as '30'} onChange={(v) => setDays(Number(v))} options={[{ v: '30', label: '30 days' }, { v: '60', label: '60 days' }, { v: '90', label: '90 days' }]} />
-        <button className="btn primary" onClick={() => openModal({ type: 'income', mode: 'add' })}><Plus />Expected income</button>
-      </div>
-      <div className="grid g12" style={{ marginBottom: 16 }}>
-        <div className="card pad" style={{ gridColumn: 'span 4', borderColor: 'color-mix(in srgb, var(--proj) 35%, var(--line))' }}>
-          <div className="eyebrow">Conservative · guaranteed only</div><div className="amt-xl num c-proj" style={{ marginTop: 4 }}><Money v={g} cents={false} /></div><div className="small muted" style={{ marginTop: 2 }}>{g === 0 ? `No guaranteed income pending in the next ${days} days` : `Pending, not received${waiting.some((w) => w.certainty === 'guaranteed') ? ' · includes entries awaiting confirmation' : ''}`}</div></div>
-        <div className="card pad" style={{ gridColumn: 'span 4', borderStyle: 'dashed', borderColor: 'color-mix(in srgb, var(--proj) 55%, var(--line))' }}>
-          <div className="eyebrow">Plus anticipated</div><div className="amt-xl num c-proj" style={{ marginTop: 4, opacity: 0.85 }}><Money v={a} cents={false} /></div><div className="small muted" style={{ marginTop: 2 }}>Invoices &amp; side income, if they land</div></div>
-        <div className="card pad" style={{ gridColumn: 'span 4' }}>
-          <div className="eyebrow">Optimistic total</div><div className="amt-xl num c-proj" style={{ marginTop: 4 }}><Money v={g + a} cents={false} /></div><div className="small muted" style={{ marginTop: 2 }}>Next {days} days · not in accounts</div></div>
-      </div>
-      {waiting.length > 0 && (
-        <section className="card" style={{ overflow: 'hidden', marginBottom: 16, borderColor: 'color-mix(in srgb, var(--warn) 45%, var(--line))' }}>
-          <div className="pad" style={{ paddingBottom: 6 }}><div className="sect-head" style={{ marginBottom: 0 }}><h2 className="sect-title">Did it arrive?</h2><span className="small muted">Confirm or mark as not coming</span></div></div>
-          <div className="list">{waiting.map((i) => (
-            <button key={i.id} className="li" style={{ padding: '14px 20px' }} onClick={() => openModal({ type: 'income', mode: 'view', id: i.id })}>
-              <div className="datebox late"><b className="num">{fmtDate(i.date, 'day')}</b><span>{mon(i.date)}</span></div>
-              <div className="grow"><div className="li-title ellipsis">{i.label}</div><div className="li-sub">Awaiting confirmation · originally expected {fmtDate(i.originalDate!)} · shown as arriving today</div></div>
-              <div className="right stack" style={{ alignItems: 'flex-end', gap: 5 }}><span className="amt-md num c-proj">+<Money v={i.amount} /></span>
-                {i.certainty === 'guaranteed' ? <StatusPill status="proj">Guaranteed</StatusPill> : <span className="pill" style={{ border: '1px dashed var(--ink-4)', background: 'transparent' }}>Anticipated</span>}</div>
-            </button>))}</div>
-        </section>
-      )}
-      <section className="card" style={{ overflow: 'hidden', marginBottom: 16 }}>
-        <div className="pad" style={{ paddingBottom: 6 }}><div className="sect-head" style={{ marginBottom: 0 }}><h2 className="sect-title">Coming up <StatusPill status="proj">Projected</StatusPill></h2></div></div>
-        <div className="list">
-          {occ.length === 0 && <div className="pad small muted">No expected income in the next {days} days. Add paychecks and invoices so the forecast can plan around them.</div>}
-          {occ.map((o) => (
-            <button key={o.inc.id + o.date} className="li" style={{ padding: '14px 20px' }} onClick={() => openModal({ type: 'income', mode: 'view', id: o.inc.id })}>
-              <div className="datebox proj"><b className="num">{fmtDate(o.date, 'day')}</b><span>{mon(o.date)}</span></div>
-              <div className="grow"><div className="li-title ellipsis">{o.inc.label}</div><div className="li-sub">{relDay(o.date, data.today)}{o.inc.repeat !== 'none' ? ' · repeats' : ''}</div></div>
-              <div className="right stack" style={{ alignItems: 'flex-end', gap: 5 }}><span className="amt-md num c-proj">+<Money v={o.amount} /></span>
-                {o.inc.certainty === 'guaranteed' ? <StatusPill status="proj">Guaranteed</StatusPill> : <span className="pill" style={{ border: '1px dashed var(--ink-4)', background: 'transparent' }}>Anticipated</span>}</div>
-            </button>
-          ))}
+    <div className="page">
+      <PageHead title="Expected income" actions={<button className="btn primary" onClick={() => openModal({ type: 'income', mode: 'add' })}><Plus />Add</button>} />
+      <section className="card pad proj-card" aria-label="Projected Ready to Assign" data-testid="projection">
+        <div className="proj-grid">
+          <div><div className="eyebrow">Ready to assign now</div><div className={cn('amt-xl num', rta > 0 ? 'pos' : rta < 0 ? 'neg' : '')} data-testid="proj-rta"><Money v={rta} /></div></div>
+          <div className="proj-op">+</div>
+          <div><div className="eyebrow">Expected · next {days} days</div><div className="amt-xl num c-proj" data-testid="proj-expected"><Money v={expected} /></div></div>
+          <div className="proj-op">=</div>
+          <div><div className="eyebrow">Projected ready to assign</div><div className={cn('amt-xl num', projected > 0 ? 'pos' : projected < 0 ? 'neg' : '')} data-testid="proj-total"><Money v={projected} /></div></div>
         </div>
+        <div className="row between" style={{ marginTop: 16, gap: 10, flexWrap: 'wrap' }}>
+          <Seg value={String(days) as '30'} onChange={(v) => setDays(Number(v))} options={[{ v: '30', label: '30 days' }, { v: '60', label: '60 days' }, { v: '90', label: '90 days' }]} />
+          <label className="row gap8 small" style={{ cursor: 'pointer' }}><input type="checkbox" data-testid="with-anticipated" checked={withAnticipated} onChange={(e) => setWithAnticipated(e.target.checked)} />Include anticipated ({money(s_.anticipated)})</label>
+        </div>
+        <div className="xs muted" style={{ marginTop: 10 }}>Counts {withAnticipated ? 'guaranteed and anticipated' : 'guaranteed'} income still pending in the next {days} days. Nothing here is in your accounts until you confirm it arrived.</div>
       </section>
-      <section className="card" style={{ overflow: 'hidden' }}>
-        <div className="pad" style={{ paddingBottom: 6 }}><div className="sect-head" style={{ marginBottom: 0 }}><h2 className="sect-title">Recently received <StatusPill status="muted">Actual</StatusPill></h2></div></div>
-        <div className="list">{received.map((t) => (
-          <button className="li" key={t.id} onClick={() => openModal({ type: 'txn', mode: 'view', id: t.id })}><div className="datebox"><b className="num">{fmtDate(t.date, 'day')}</b><span>{mon(t.date)}</span></div><div className="grow"><div className="li-title">{t.payee}</div><div className="li-sub">{data.accounts.find((x) => x.id === t.accountId)?.name}</div></div><Money v={t.amount} sign className="amt-md pos" /></button>
+
+      {waiting.length > 0 && (<>
+        <div className="group-h"><h2>Did it arrive?</h2></div>
+        <div className="group">{waiting.map((i) => (
+          <button key={i.id} className="rowx" onClick={() => openModal({ type: 'income', mode: 'view', id: i.id })}>
+            <div className="datebox late"><b className="num">{fmtDate(i.originalDate ?? i.date, 'day')}</b><span>{mon(i.originalDate ?? i.date)}</span></div>
+            <div className="grow" style={{ minWidth: 0 }}><div className="li-title ellipsis">{i.label}</div><div className="li-sub">Expected {fmtDate(i.originalDate!)} · tap to confirm</div></div>
+            <div className="right stack" style={{ alignItems: 'flex-end', gap: 4 }}><span className="amt-md num c-proj">+<Money v={i.amount} /></span>{certainty(i.certainty)}</div>
+          </button>))}</div>
+      </>)}
+
+      <div className="group-h"><h2>Coming up</h2></div>
+      <div className="group">
+        {occ.length === 0 && <div className="pad small muted">Nothing expected in the next {days} days.</div>}
+        {occ.map((o) => (
+          <button key={o.inc.id + o.date} className="rowx" onClick={() => openModal({ type: 'income', mode: 'view', id: o.inc.id })}>
+            <div className="datebox proj"><b className="num">{fmtDate(o.date, 'day')}</b><span>{mon(o.date)}</span></div>
+            <div className="grow" style={{ minWidth: 0 }}><div className="li-title ellipsis">{o.inc.label}</div><div className="li-sub">{relDay(o.date, data.today)}{o.inc.repeat !== 'none' ? ' · repeats' : ''}</div></div>
+            <div className="right stack" style={{ alignItems: 'flex-end', gap: 4 }}><span className="amt-md num c-proj">+<Money v={o.amount} /></span>{certainty(o.inc.certainty)}</div>
+          </button>
+        ))}
+      </div>
+
+      {received.length > 0 && (<>
+        <div className="group-h"><h2>Recently received</h2><a className="sect-link" href="#/activity?kind=income">All<ChevronRight size={14} /></a></div>
+        <div className="group">{received.map((t) => (
+          <button className="rowx" key={t.id} onClick={() => openModal({ type: 'txn', mode: 'view', id: t.id })}><div className="datebox"><b className="num">{fmtDate(t.date, 'day')}</b><span>{mon(t.date)}</span></div><div className="grow" style={{ minWidth: 0 }}><div className="li-title ellipsis">{t.payee}</div><div className="li-sub">{data.accounts.find((x) => x.id === t.accountId)?.name}</div></div><Money v={t.amount} sign className="amt-md pos" /></button>
         ))}</div>
-      </section>
+      </>)}
     </div>
   );
 }
+/** Kept for older imports: the full Expected income view. */
+export const IncomeTab = IncomePage;
 
 // ── Forecast ────────────────────────────────────────────────
 export function ForecastTab() {
@@ -210,4 +217,9 @@ export function CalendarTab() {
       </section>
     </div>
   );
+}
+
+export function CalendarPage() {
+  const { openModal } = useStore();
+  return <div className="page"><PageHead title="Calendar" actions={<button className="btn" onClick={() => openModal({ type: 'income', mode: 'add' })}><Plus />Expected income</button>} /><CalendarTab /></div>;
 }

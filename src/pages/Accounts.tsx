@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import { ChevronLeft, ChevronRight, Landmark, Pencil, Plus, Scale } from 'lucide-react';
 import { useStore } from '../store';
-import { balanceSeries, billOccurrences, cardsOwed, liquidTotal, loansOwed, netWorth, staleness, type Account } from '../data';
+import { balanceSeries, billOccurrences, liquidTotal, staleness, type Account } from '../data';
 import { addDays, cn, compact, fmtDate, money } from '../lib';
 import { AccountIcon, Callout, Empty, Money, StatusPill } from '../ui';
 import { Spark } from '../charts';
 import { PageHead, TxnRow, txnDisplayAmount } from '../shared';
 
-function StaleBadge({ a, today }: { a: Account; today: string }) {
+export function StaleBadge({ a, today }: { a: Account; today: string }) {
   const s = staleness(a, today);
   if (s.level === 'never') return <StatusPill status="late">Not verified</StatusPill>;
   if (s.level === 'fresh') return <StatusPill status="ok">{s.days === 0 ? 'Reconciled today' : `Reconciled ${s.days}d ago`}</StatusPill>;
@@ -26,38 +26,24 @@ export function Accounts() {
   }
   const cash = data.accounts.filter((a) => a.type !== 'credit');
   const cards = data.accounts.filter((a) => a.type === 'credit');
-  const unverified = data.accounts.filter((a) => !a.baseline);
   const row = (a: Account) => {
     const credit = a.type === 'credit'; const util = credit && a.limit ? a.balance / a.limit : 0;
     return (
-      <a key={a.id} className="rowx" href={`#/accounts/${a.id}`} aria-label={`${a.name}, ${money(a.balance)}`}>
+      <a key={a.id} className="rowx acct-row" href={`#/accounts/${a.id}`} aria-label={`${a.name}, ${credit ? 'owed ' : ''}${money(a.balance)}`}>
         <div className="li-ico"><AccountIcon type={a.type} /></div>
-        <div className="grow"><div className="li-title">{a.name}</div>
-          <div className="li-sub">{credit && a.limit ? `${Math.round(util * 100)}% of ${compact(a.limit)} limit · ${money(a.limit - a.balance, { cents: false })} available` : typeLabel(a)}</div>
-          {credit && a.limit ? <div className="bar" style={{ marginTop: 8, maxWidth: 280 }}><i style={{ width: `${Math.min(100, util * 100)}%`, background: util > 0.5 ? 'var(--warn)' : 'var(--accent)' }} /></div> : null}</div>
-        <div className="d-only"><StaleBadge a={a} today={data.today} /></div>
-        <div className="right"><div className="amt-md num"><Money v={a.balance} /></div><div className="xs muted">{credit ? 'owed' : ''}</div></div>
+        <div className="grow" style={{ minWidth: 0 }}><div className="li-title ellipsis">{a.name}</div>
+          <div className="li-sub">{credit ? (a.limit ? `${Math.round(util * 100)}% used · ${money(Math.max(0, a.limit - a.balance))} available` : 'Credit card') : typeLabel(a)}</div></div>
+        <div className="right"><div className={cn('amt-lg num', !credit && a.balance < 0 && 'neg')}><Money v={a.balance} /></div>{credit && <div className="row-cap">owed</div>}</div>
         <ChevronRight size={16} className="muted" />
       </a>
     );
   };
   return (
     <div className="page">
-      <PageHead title="Accounts" sub={`Cash & savings ${money(liquidTotal(data), { cents: false })} · owed ${money(cardsOwed(data) + loansOwed(data), { cents: false })} · net ${money(netWorth(data), { cents: false })}`}
-        actions={<><button className="btn" onClick={() => openModal({ type: 'cutover' })}><Scale />Opening balances</button><button className="btn primary" onClick={() => openModal({ type: 'account-add' })}><Plus />Add account</button></>} />
-      {unverified.length > 0 && <div className="mini-banner" style={{ marginBottom: 14 }}><span>{unverified.length} of {data.accounts.length} accounts aren’t verified yet.</span><button className="btn sm" onClick={() => openModal({ type: 'cutover' })}>Set opening balances</button></div>}
-      <div className="group-h"><h2>Cash &amp; savings</h2></div>
+      <PageHead title="Accounts" actions={<button className="btn primary" onClick={() => openModal({ type: 'account-add' })}><Plus />Add account</button>} />
+      <div className="group-h"><h2>Cash &amp; savings</h2><span className="small muted num">{money(liquidTotal(data))}</span></div>
       <div className="group">{cash.map(row)}</div>
-      {cards.length > 0 && <><div className="group-h"><h2>Credit cards</h2><a className="sect-link" href="#/insights/credit">Credit<ChevronRight size={14} /></a></div><div className="group">{cards.map(row)}</div></>}
-      {data.debts.length > 0 && (<>
-        <div className="group-h"><h2>Debts &amp; loans</h2></div>
-        <div className="group">{data.debts.map((d) => (
-          <div className="rowx" key={d.id}>
-            <div className="li-ico"><Landmark /></div>
-            <div className="grow"><div className="li-title">{d.name}</div><div className="li-sub">{d.payment > 0 ? `${money(d.payment, { cents: false })} payment` : 'No set payment'}{d.dueDay ? ` · due the ${d.dueDay}${['th', 'st', 'nd', 'rd'][d.dueDay % 10 > 3 || [11, 12, 13].includes(d.dueDay) ? 0 : d.dueDay % 10]}` : ''}</div></div>
-            <div className="amt-md num"><Money v={d.balance} /></div>
-            <button className="btn sm" aria-label={`Edit ${d.name}`} onClick={() => openModal({ type: 'category-edit', id: d.id })}>Edit</button>
-          </div>))}</div></>)}
+      {cards.length > 0 && <><div className="group-h"><h2>Credit cards</h2><a className="sect-link" href="#/credit">Credit<ChevronRight size={14} /></a></div><div className="group">{cards.map(row)}</div></>}
       {data.allAccounts.some((x) => x.archived) && (
         <details style={{ marginTop: 18 }} data-testid="archived-accounts">
           <summary className="group-h" style={{ cursor: 'pointer', paddingTop: 0 }}><h2>Archived accounts · {data.allAccounts.filter((x) => x.archived).length}</h2></summary>
@@ -66,6 +52,7 @@ export function Accounts() {
               <a className="btn sm" href={`#/accounts/${x.id}`}>History</a><button className="btn sm" onClick={() => openModal({ type: 'account-edit', id: x.id })}>Restore…</button></div>))}</div>
         </details>
       )}
+      <div style={{ marginTop: 22 }}><button className="sect-link" data-testid="opening-balances" onClick={() => openModal({ type: 'cutover' })}><Scale size={14} />Opening balances</button></div>
     </div>
   );
 }
@@ -79,18 +66,17 @@ export function AccountDetail({ id }: { id: string }) {
   const txns = data.txns.filter((t) => (t.accountId === a.id || t.toAccountId === a.id) && t.date <= data.today).sort((x, y) => y.date.localeCompare(x.date));
   const s30 = balanceSeries(data, a.id, 30);
   const delta = s30[s30.length - 1] - s30[0];
-  const st = staleness(a, data.today);
   const bills = billOccurrences(data, data.today, addDays(data.today, 30)).filter((o) => !o.paid && (o.bill.accountId === a.id || o.bill.toAccountId === a.id)).slice(0, 3);
   return (
     <div className="page">
       <a href="#/accounts" className="sect-link" style={{ marginBottom: 12, display: 'inline-flex' }}><ChevronLeft size={16} />Accounts</a>
       <div className="topbar">
         <div><div className="eyebrow">{typeLabel(a)}{a.archived ? ' · archived' : ''}</div><h1 className="page-title" style={{ fontSize: 28 }}>{a.name}</h1></div>
-        <div className="top-actions"><button className="btn" data-testid="edit-account" onClick={() => openModal({ type: 'account-edit', id: a.id })}><Pencil />{a.archived ? 'Restore…' : 'Edit'}</button><button className="btn primary" onClick={() => openModal({ type: 'reconcile', id: a.id })}><Scale />Reconcile</button></div>
+        <div className="top-actions"><button className="btn" data-testid="edit-account" onClick={() => openModal({ type: 'account-edit', id: a.id })}><Pencil />{a.archived ? 'Restore…' : 'Edit'}</button>{!a.archived && <button className="btn primary" data-testid="update-balance" onClick={() => openModal({ type: 'reconcile', id: a.id })}><Scale />Update balance</button>}</div>
       </div>
       <div className="row gap24" style={{ alignItems: 'flex-end', flexWrap: 'wrap', marginBottom: 18 }}>
-        <div><div className="eyebrow">{credit ? 'Recorded amount owed' : 'Recorded balance'}</div><div className="amt-hero num"><Money v={a.balance} /></div>
-          <div className={cn('small', (credit ? delta <= 0 : delta >= 0) ? 'pos' : 'muted')} style={{ marginTop: 4, fontWeight: 560 }}>{money(delta, { sign: true })} in 30 days</div></div>
+        <div><div className="eyebrow">{credit ? 'Recorded amount owed' : 'Recorded balance'}</div><div className={cn('amt-hero num', !credit && a.balance < 0 && 'neg')}><Money v={a.balance} /></div>
+          <div className="small muted num" style={{ marginTop: 4, fontWeight: 560 }}>{money(delta, { sign: true })} in 30 days</div></div>
         <Spark values={s30} width={180} height={54} color={credit ? 'var(--ink-3)' : 'var(--accent)'} />
       </div>
       <div className="split-layout">
@@ -105,9 +91,8 @@ export function AccountDetail({ id }: { id: string }) {
           {txns.length > limit && <div style={{ padding: 14, textAlign: 'center' }}><button className="btn" onClick={() => setLimit(limit + 25)}>Show more</button></div>}
         </section>
         <div className="rail">
-          <div><div className="group-h"><h2>Reconciliation</h2></div>
+          <details className="advanced" data-testid="balance-details"><summary className="group-h" style={{ cursor: 'pointer' }}><h2>Balance history &amp; opening balance</h2></summary>
             <div className="group">
-              <div className="rowx"><div className="grow li-sub">Status</div><StaleBadge a={a} today={data.today} /></div>
               <div className="rowx"><div className="grow li-sub">Last verified</div><div className="small" style={{ fontWeight: 560 }}>{a.lastReconciled ? fmtDate(a.lastReconciled, 'long') : 'Never'}</div></div>
               {a.baseline && <div className="rowx"><div className="grow li-sub">Opening balance</div><div className="small num" style={{ fontWeight: 560 }}>{money(a.openingBalance ?? 0)} · {fmtDate(a.baseline)}</div></div>}
               {credit && a.limit && <div className="rowx"><div className="grow li-sub">Credit limit</div><div className="small num" style={{ fontWeight: 560 }}>{money(a.limit, { cents: false })}</div></div>}
@@ -123,9 +108,8 @@ export function AccountDetail({ id }: { id: string }) {
                 ? <>The recorded balance is <b className="num">{money(Math.abs(diff))}</b> {diff < 0 ? 'lower' : 'higher'} than the opening balance plus later transactions — exactly {day.length === 1 ? 'one transaction' : `${day.length} transactions`} dated on the opening-balance day ({day.map((t) => `${t.payee} ${money(t.amount)}`).join(', ')}). Reconcile against your bank to settle it.</>
                 : <>Opening balance plus later transactions is <b className="num">{money(a.derived)}</b>; the recorded balance is <b className="num">{money(a.balance)}</b>. Reconcile against your bank to see which is right.</>}</Callout></div>;
             })()}
-            {!a.baseline ? <div style={{ marginTop: 10 }}><Callout tone="warn">Not checked against your bank yet. Set the real opening balance to anchor it.</Callout></div>
-              : st.level !== 'fresh' && <div style={{ marginTop: 10 }}><Callout>Balances are entered manually, so this may have drifted. A quick check takes under a minute.</Callout></div>}
-          </div>
+            {!a.baseline && <div className="rowx" style={{ justifyContent: 'flex-end' }}><button className="btn sm" onClick={() => openModal({ type: 'cutover', id: a.id })}>Set opening balance</button></div>}
+          </details>
           {bills.length > 0 && <div><div className="group-h"><h2>Coming from this account</h2></div><div className="group">{bills.map((o) => (
             <button key={o.bill.id + o.date} className="rowx" onClick={() => openModal({ type: 'bill', billId: o.bill.id, date: o.date })}><div className="grow"><div className="li-title">{o.bill.name}</div><div className="li-sub">{fmtDate(o.date)}</div></div><div className="amt-md num"><Money v={o.bill.amount} /></div></button>))}</div></div>}
         </div>

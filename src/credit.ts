@@ -87,7 +87,7 @@ export function cardRows(d: DataState, credit: CreditState): CardRow[] {
     else if (!hasLimit) notes.push('No credit limit set — utilization can’t be calculated');
     if (account.balance < 0) notes.push('Credit balance (the issuer owes you) — counted as $0 owed');
     if (eligible && owed > limit) notes.push('Over the limit');
-    if (!isVerified(account)) notes.push('Balance not yet reconciled');
+    void isVerified; // reconciliation status is shown on the account itself, not as an everyday warning here
     const reported = latestReported(credit.reported, account.id);
     return {
       account, meta, active: meta.active, balance: account.balance, owed, limit, hasLimit, eligible, pct, level: utilLevel(pct),
@@ -129,7 +129,7 @@ export function totalsCaveats(t: Totals): string[] {
   if (t.activeCards === 0) out.push('No active credit cards yet.');
   else if (t.eligibleCards === 0) out.push('No active card has a credit limit, so overall utilization can’t be calculated.');
   if (t.excluded.length && t.eligibleCards > 0) out.push(`${t.excluded.map((r) => r.account.name).join(', ')} ${t.excluded.length === 1 ? 'has' : 'have'} no credit limit and ${t.excluded.length === 1 ? 'is' : 'are'} left out of utilization.`);
-  if (t.unverified.length) out.push(`${t.unverified.map((r) => r.account.name).join(', ')} ${t.unverified.length === 1 ? 'balance hasn’t' : 'balances haven’t'} been reconciled yet, so ${t.unverified.length === 1 ? 'it' : 'they'} may not match the issuer.`);
+  // (unreconciled balances are no longer flagged here: balances are updated directly on the account)
   if (t.overLimit.length) out.push(`${t.overLimit.map((r) => r.account.name).join(', ')} ${t.overLimit.length === 1 ? 'is' : 'are'} over the limit.`);
   return out;
 }

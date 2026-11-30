@@ -36,34 +36,41 @@ export function Credit({ embedded }: { embedded?: boolean } = {}) {
   const caveats = useMemo(() => totalsCaveats(tot), [tot]);
   const sRows = useMemo(() => scoreRows(credit.scores), [credit.scores]);
   const rep = useMemo(() => reportedUtil(rows, credit.reported), [rows, credit.reported]);
-  const latest = sRows[0] ?? null;
+  const series = useMemo(() => scoreSeries(credit.scores).sort((a, b) => Number(/vantage/i.test(a.model)) - Number(/vantage/i.test(b.model)) || a.model.localeCompare(b.model) || BUREAUS.indexOf(a.bureau) - BUREAUS.indexOf(b.bureau)), [credit.scores]);
 
   return (
     <div className={embedded ? '' : 'page'} id="credit-page">
       {embedded
-        ? <div className="row between" style={{ marginBottom: 14 }}><div className="small muted">Scores you enter by hand · utilization from your credit-card accounts</div><button className="btn primary" onClick={() => openModal({ type: 'credit-score' })}><Plus />Add score</button></div>
-        : <PageHead title="Credit" sub="Scores you enter by hand · utilization from your credit-card accounts"
+        ? <div className="row between" style={{ marginBottom: 14 }}><div /><button className="btn primary" onClick={() => openModal({ type: 'credit-score' })}><Plus />Add score</button></div>
+        : <PageHead title="Credit"
         actions={<button className="btn primary" onClick={() => openModal({ type: 'credit-score' })}><Plus />Add score</button>} />}
       {!credit.ready && <div style={{ marginBottom: 16 }}><Callout tone="warn">Credit tracking isn’t set up in the database yet, so scores can’t be saved. Everything else in Finances is unaffected.</Callout></div>}
 
-      {/* ── Overview ── */}
-      <div className="grid g12" style={{ gap: 12, marginBottom: 12 }}>
-        <section className="card pad" style={{ gridColumn: 'span 6' }} aria-label="Latest score">
-          <div className="eyebrow">Latest score</div>
-          {latest ? <>
-            <div className="row gap12" style={{ alignItems: 'baseline', marginTop: 6, flexWrap: 'wrap' }}>
-              <div className="amt-hero num" data-testid="latest-score">{latest.score}</div>
-              <ChangeBadge row={latest} />
-            </div>
-            <div className="small muted" style={{ marginTop: 6 }}>{latest.bureau} · {latest.model} · {fmtDate(latest.observedOn, 'long')}{latest.source ? ` · ${latest.source}` : ''}</div>
-            <div className="xs muted" style={{ marginTop: 4 }}>Change is only measured against the previous {latest.bureau} {latest.model} entry.</div>
-          </> : <div style={{ marginTop: 8 }}>
-            <div className="small muted">No scores yet. Add a score from any bureau’s app or report — Finances never looks scores up or estimates them.</div>
-            <button className="btn" style={{ marginTop: 12 }} onClick={() => openModal({ type: 'credit-score' })}><Plus />Add your first score</button>
-          </div>}
-        </section>
+      {/* ── Latest score for each bureau AND scoring model: FICO and VantageScore are never merged into one number ── */}
+      <section aria-label="Latest scores" style={{ marginBottom: 14 }}>
+        {series.length === 0 ? (
+          <div className="card pad"><div className="small muted">No scores yet. Add one from any bureau’s app or report — Finances never looks scores up or estimates them.</div>
+            <button className="btn" style={{ marginTop: 12 }} onClick={() => openModal({ type: 'credit-score' })}><Plus />Add your first score</button></div>
+        ) : (
+          <div className="score-grid" data-testid="score-tiles">
+            {series.map((sr) => {
+              const last = sr.points[sr.points.length - 1]; const prev = sr.points[sr.points.length - 2];
+              const ch = prev ? last.score - prev.score : null;
+              return (
+                <button key={sr.key} className="card pad score-tile" data-testid="score-tile" onClick={() => openModal({ type: 'credit-score', id: last.id })}>
+                  <div className="row gap8"><i className="dot" style={{ background: BUREAU_COLOR[sr.bureau] }} /><span className="small" style={{ fontWeight: 600 }}>{sr.bureau}</span><span className="tag">{sr.model}</span></div>
+                  <div className="row gap8" style={{ alignItems: 'baseline', marginTop: 8 }}><span className="amt-xl num" data-testid="latest-score">{last.score}</span>
+                    {ch != null && ch !== 0 && <span className={cn('small num', ch > 0 ? 'pos' : 'neg')} style={{ fontWeight: 600 }}>{ch > 0 ? '▲' : '▼'} {Math.abs(ch)}</span>}</div>
+                  <div className="xs muted" style={{ marginTop: 4 }}>{fmtDate(last.observedOn, 'long')}</div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </section>
 
-        <section className="card pad" style={{ gridColumn: 'span 6' }} aria-label="Total utilization">
+      <div className="grid g12" style={{ gap: 12, marginBottom: 12 }}>
+        <section className="card pad" style={{ gridColumn: 'span 12' }} aria-label="Total utilization">
           <div className="row between"><div className="eyebrow">Total utilization</div><StatusPill status="muted">{rep.mode === 'reported' ? 'Reported' : 'Estimate'}</StatusPill></div>
           <div className="row gap12" style={{ alignItems: 'baseline', marginTop: 6 }}>
             <div className={cn('amt-hero num', tot.level === 'high' || tot.level === 'over' ? 'neg' : tot.level === 'mid' ? 'warn' : '')} data-testid="total-util">{pctText(tot.pct)}</div>
@@ -88,11 +95,9 @@ export function Credit({ embedded }: { embedded?: boolean } = {}) {
       {caveats.length > 0 && <div style={{ marginBottom: 20 }}><Callout tone={tot.overLimit.length ? 'warn' : undefined} icon={tot.overLimit.length ? <TriangleAlert /> : undefined}>
         <div className="stack" style={{ gap: 4 }}>{caveats.map((c) => <div key={c}>{c}</div>)}</div></Callout></div>}
 
-      <ScoreHistory sRows={sRows} />
-      <BureauCards sRows={sRows} />
       <CardUtilization rows={rows} />
-      <Calculator rows={rows} />
-      <DatesSection rows={rows} />
+      <details className="advanced" data-testid="score-history"><summary className="group-h" style={{ cursor: 'pointer' }}><h2>Score history</h2></summary><ScoreHistory sRows={sRows} /></details>
+      <details className="advanced"><summary className="group-h" style={{ cursor: 'pointer' }}><h2>Payment calculator &amp; statement dates</h2></summary><Calculator rows={rows} /><DatesSection rows={rows} /></details>
     </div>
   );
 }
@@ -190,7 +195,6 @@ function CardUtilization({ rows }: { rows: CardRow[] }) {
                       {!r.active && <StatusPill status="muted">Inactive</StatusPill>}
                       {r.active && !r.hasLimit && <StatusPill status="warn">No limit</StatusPill>}
                       {r.eligible && r.overBy > 0 && <StatusPill status="late">Over limit</StatusPill>}
-                      {!r.verified && <StatusPill status="warn">Not reconciled</StatusPill>}
                       {r.creditBalance > 0 && <StatusPill status="planned">Credit balance</StatusPill>}
                     </div></div>
                   <button className="icon-btn" aria-label={`Edit ${r.account.name} credit details`} onClick={() => openModal({ type: 'credit-card', accountId: r.account.id })}><Pencil /></button>
@@ -297,3 +301,4 @@ function DatesSection({ rows }: { rows: CardRow[] }) {
     </section>
   );
 }
+void BureauCards;

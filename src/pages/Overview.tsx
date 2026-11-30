@@ -1,12 +1,11 @@
-import { Plus, Landmark, ChevronRight, CircleCheck, ArrowLeftRight, CalendarClock, Coins, ListChecks, TriangleAlert } from 'lucide-react';
+import { Plus, Landmark, ChevronRight, CircleCheck, ArrowLeftRight, ListChecks, TriangleAlert } from 'lucide-react';
 import { useStore } from '../store';
 import {
   cashCheck, cardsOwed, loansOwed, netWorth, netWorthSeries, upcomingBills, groupBills, allEnvelopes, overspent, readyToAssign, underfunded, monthlyFlow, usualSpend, expectedIncomeSummary, staleness, type DataState, type Account,
 } from '../data';
-import { daysInMonth, diffDays, fmtDate, money, monthKey, parse, plural, sum } from '../lib';
-import { Empty, Money, StatusPill } from '../ui';
+import { cn, daysInMonth, diffDays, fmtDate, money, monthKey, parse, plural, sum } from '../lib';
+import { AccountIcon, Empty, Money, StatusPill } from '../ui';
 import { PageHead } from '../shared';
-import { BillList } from './PlanPage';
 
 export interface Insight { id: string; tone: 'pos' | 'warn' | 'planned' | 'proj'; title: string; text: string; href?: string }
 export function buildInsights(d: DataState): Insight[] {
@@ -48,7 +47,7 @@ function Attention({ d }: { d: DataState }) {
   const rta = readyToAssign(d);
   if (rta < 0) items.push({ id: 'rta', tone: 'warn', title: `${money(-rta)} more is set aside than you have`, sub: 'Move money back to Ready to Assign', action: 'Review', run: () => openModal({ type: 'move', to: 'rta', amount: -rta }) });
   for (const g of groupBills(upcomingBills(d, 7)).filter((x) => x.missed === 0 && x.next.short > 0 && !x.next.future)) items.push({ id: `f${g.bill.id}`, tone: '', title: `${g.bill.name} needs ${money(g.next.short)} more`, sub: `Due ${fmtDate(g.next.date)} · ${money(g.next.funded)} of ${money(g.bill.amount)} set aside`, action: 'Fund', run: () => openModal({ type: 'move', from: 'rta', to: g.bill.categoryId, amount: g.next.short }) });
-  for (const a of d.accounts) { const st = staleness(a, d.today); if (st.level === 'stale') items.push({ id: `s${a.id}`, tone: '', title: `${a.name} hasn’t been reconciled in ${st.days} days`, sub: 'Balances are manual — a quick check keeps them trustworthy', action: 'Reconcile', run: () => openModal({ type: 'reconcile', id: a.id }) }); }
+  for (const g of groupBills(upcomingBills(d, 0)).filter((x) => x.missed > 0)) items.unshift({ id: `m${g.bill.id}`, tone: 'neg', title: g.missed > 1 ? `${g.bill.name}: ${g.missed} payments overdue` : `${g.bill.name} is overdue`, sub: `${money(g.total)} · was due ${fmtDate(g.next.date)}`, action: 'Open', run: () => openModal({ type: 'category', id: g.bill.categoryId ?? g.bill.id }) });
   if (!items.length) return <div className="group"><div className="rowx"><CircleCheck size={22} style={{ color: 'var(--pos)' }} /><div className="grow li-title">Nothing needs your attention</div></div></div>;
   return (
     <div className="group" data-testid="attention">
@@ -68,87 +67,53 @@ export function Overview() {
   if (data.accounts.length === 0) return <Welcome />;
 
   const cc = cashCheck(data);
-  const owed = cardsOwed(data), loans = loansOwed(data), position = netWorth(data);
+  const rta = cc.rta;
   const cash = data.accounts.filter((a) => a.type !== 'credit');
   const cards = data.accounts.filter((a) => a.type === 'credit');
-  const unverified = data.accounts.filter((a) => !a.baseline);
-  const groups = groupBills(upcomingBills(data, 30)).slice(0, 6);
-  const dueGroups = groupBills(upcomingBills(data, 14));
-  const dueTotal = sum(dueGroups, (g) => g.occs.filter((o) => diffDays(o.date, data.today) <= 14).reduce((n, o) => n + o.bill.amount, 0));
-  const overdueTotal = sum(dueGroups, (g) => g.total);
-  const rta = cc.rta;
+  const inSet = cc.cash - rta; // money already given a job in Plan items
   const inc = expectedIncomeSummary(data, 30);
+  const projected = rta + inc.guaranteed;
+  const tone = (v: number) => (v > 0 ? 'pos' : v < 0 ? 'neg' : '');
   const accountRow = (a: Account) => {
     const credit = a.type === 'credit';
     return (
-      <a key={a.id} className="rowx" href={`#/accounts/${a.id}`} aria-label={`${a.name}, ${credit ? 'owed' : 'balance'} ${money(a.balance)}`}>
-        <div className="grow"><div className="li-title">{a.name}</div><div className="li-sub">{credit ? (a.limit ? `Owed · ${Math.round((a.balance / a.limit) * 100)}% of ${money(a.limit, { cents: false })}` : 'Owed') : a.type[0].toUpperCase() + a.type.slice(1)}</div></div>
-        <div className="amt-md num"><Money v={a.balance} /></div><ChevronRight size={16} className="muted" />
+      <a key={a.id} className="rowx acct-row" href={`#/accounts/${a.id}`} aria-label={`${a.name}, ${credit ? 'owed' : 'balance'} ${money(a.balance)}`}>
+        <div className="li-ico"><AccountIcon type={a.type} /></div>
+        <div className="grow" style={{ minWidth: 0 }}><div className="li-title ellipsis">{a.name}</div>{credit && <div className="li-sub">Owed{a.limit ? ` · ${money(Math.max(0, a.limit - a.balance))} available` : ''}</div>}</div>
+        <div className={cn('amt-lg num', !credit && a.balance < 0 && 'neg')}><Money v={a.balance} /></div><ChevronRight size={16} className="muted" />
       </a>
     );
   };
 
-  const attentionCount = overspent(data).length + (rta < 0 ? 1 : 0);
   return (
-    <div className="page">
+    <div className="page home">
       <PageHead title="Home" sub={fmtDate(data.today, 'long')} />
-      {unverified.length > 0 && (
-        <div className="mini-banner" style={{ marginBottom: 18 }}>
-          <span>{unverified.length === data.accounts.length ? 'No account balances are verified yet.' : `${plural(unverified.length, 'account')} not verified yet.`}</span>
-          <button className="btn sm" onClick={() => openModal({ type: 'cutover' })}>Set opening balances</button>
-        </div>
-      )}
-
-      <section className="home-top" aria-label="Summary" data-testid="ov-summary">
-        <div className="stat primary"><div className="eyebrow">Cash &amp; savings</div><div className="amt-hero num" data-testid="ov-cash"><Money v={cc.cash} cents={false} /></div><div className="small muted">Across {plural(cash.length, 'account')}</div></div>
-        <div className={`stat assign ${rta < 0 ? 'over' : ''}`}><div className="eyebrow">{rta < 0 ? 'Over-assigned' : 'Ready to assign'}</div><div className="amt-hero num" data-testid="ov-rta-value"><Money v={rta} cents={false} /></div><div className="small muted">{rta < 0 ? 'Set aside more than you have' : rta === 0 ? 'Every dollar has a job' : 'Not set aside yet'}</div></div>
-      </section>
-      <div className="home-actions" role="group" aria-label="Quick actions">
-        <button className="btn primary" data-testid="ov-rta-action" onClick={() => openModal(rta < 0 ? { type: 'move', to: 'rta', amount: -rta } : { type: 'move', from: 'rta' })}><ArrowLeftRight />Move money</button>
-        <a className="btn" href="#/plan" data-testid="ov-open-plan"><ListChecks />Open plan</a>
+      <div className="home-hero">
+        <section className={cn('card pad rta-hero', rta < 0 && 'over')} aria-label="Ready to assign" data-testid="ov-summary">
+          <div className="eyebrow">{rta < 0 ? 'Over-assigned' : 'Ready to assign'}</div>
+          <div className={cn('amt-hero num', tone(rta))} data-testid="ov-rta-value"><Money v={rta} /></div>
+          <div className="small muted" data-testid="ov-cash-line">Cash &amp; savings <b className="num" data-testid="ov-cash">{money(cc.cash)}</b> · in Plan items <b className="num">{money(inSet)}</b></div>
+          <div className="home-actions" role="group" aria-label="Quick actions">
+            <button className="btn primary" data-testid="ov-rta-action" onClick={() => openModal(rta < 0 ? { type: 'move', to: 'rta', amount: -rta } : { type: 'move', from: 'rta' })}><ArrowLeftRight />{rta < 0 ? 'Fix over-assignment' : 'Move money'}</button>
+            <a className="btn" href="#/plan" data-testid="ov-open-plan"><ListChecks />Plan</a>
+          </div>
+        </section>
+        <a className="card pad proj-mini" href="#/income" data-testid="ov-income" aria-label="Expected income">
+          <div className="eyebrow">Projected · next 30 days</div>
+          <div className={cn('amt-xl num', tone(projected))} data-testid="ov-projected"><Money v={projected} /></div>
+          <div className="small muted">Ready to assign + <span className="c-proj num" data-testid="ov-income-g">{money(inc.guaranteed)}</span> guaranteed income{inc.anticipated > 0 ? <> · <span className="num">{money(inc.anticipated)}</span> anticipated not counted</> : null}</div>
+          {inc.overdue.length > 0 && <div className="small warn" style={{ marginTop: 6, fontWeight: 560 }}>{plural(inc.overdue.length, 'entry', 'entries')} awaiting confirmation</div>}
+          <span className="sect-link" style={{ marginTop: 10 }} data-testid="ov-income-all">Expected income<ChevronRight size={14} /></span>
+        </a>
       </div>
 
-      <div className="home-grid">
+      <div className="home-grid2">
         <section aria-label="Accounts" data-testid="home-accounts">
           <div className="section-h"><h2><Landmark />Accounts</h2><a className="sect-link" href="#/accounts">All<ChevronRight size={14} /></a></div>
-          <div className="group">
-            {cash.map(accountRow)}
-            {cards.map(accountRow)}
-            <div className="rowx" style={{ background: 'var(--surface-2)' }}><div className="grow li-sub">Net worth{owed > 0 || loans > 0 ? ` · after ${money(owed + loans, { cents: false })} owed` : ''}</div><div className="small num" style={{ fontWeight: 600 }} data-testid="ov-position"><Money v={position} cents={false} /></div></div>
-          </div>
-          <span hidden data-testid="ov-owed">{money(owed)}</span>
-        </section>
-        <section aria-label="Expected income section" data-testid="home-expected-income-section">
-          <div className="section-h"><h2><Coins />Expected income</h2>
-            <span className="row gap12"><button className="sect-link" onClick={() => openModal({ type: 'income', mode: 'add' })}>Add</button><a className="sect-link" href="#/plan?view=income" data-testid="ov-income-all">View all<ChevronRight size={14} /></a></span></div>
-          <section data-testid="ov-income" aria-label="Expected income">
-            {inc.rows.length === 0 ? (
-              <div className="group pad small muted">Nothing expected in the next 30 days. Add a paycheck or invoice to see money coming in next to what’s going out.</div>
-            ) : (<>
-              <div className="group">
-                <div className="rowx income-head"><div className="grow"><div className="eyebrow">Pending · next 30 days</div><div className="amt-xl num" data-testid="ov-income-total"><Money v={inc.total} cents={false} /></div></div>
-                  <div className="right"><div className="small">Guaranteed <b className="num" data-testid="ov-income-g">{money(inc.guaranteed, { cents: false })}</b></div><div className="small muted">Anticipated <b className="num" data-testid="ov-income-a">{money(inc.anticipated, { cents: false })}</b></div></div></div>
-                {inc.overdue.length > 0 && <div className="rowx" style={{ background: 'var(--warn-soft)' }}><div className="grow small"><b>{plural(inc.overdue.length, 'entry', 'entries')} awaiting confirmation</b> · {money(inc.overdueTotal, { cents: false })}, shown as arriving today</div></div>}
-                {inc.rows.slice(0, 5).map((r) => (
-                  <button key={r.id + r.date} className="rowx" onClick={() => openModal({ type: 'income', mode: 'view', id: r.id })}>
-                    <div className={`datebox ${r.overdue ? 'late' : 'proj'}`}><b className="num">{fmtDate(r.date, 'day')}</b><span>{fmtDate(r.date).split(' ')[0]}</span></div>
-                    <div className="grow"><div className="row gap8"><span className="li-title ellipsis">{r.label}</span>{r.overdue && <StatusPill status="warn">Confirm</StatusPill>}</div>
-                      <div className="li-sub ellipsis">{r.overdue ? `Awaiting confirmation · originally ${fmtDate(r.originalDate!)}` : fmtDate(r.date)}{r.repeats ? ' · repeats' : ''}</div></div>
-                    <div className="right"><div className="amt-md num pos">+{money(r.amount, { cents: false })}</div><div className="xs muted">{r.certainty === 'guaranteed' ? 'Guaranteed' : 'Anticipated'}</div></div>
-                  </button>
-                ))}
-              </div>
-              {inc.rows.length > 5 && <div className="xs muted" style={{ margin: '6px 4px 0' }}>+ {inc.rows.length - 5} more in the full view</div>}
-              <div className="xs muted" style={{ margin: '8px 4px 0' }}>Pending, not received: not in your balances or Ready to Assign until you mark it received.</div>
-            </>)}
-          </section>
-        </section>
-        <section aria-label="Upcoming" data-testid="home-upcoming">
-          <div className="section-h"><h2><CalendarClock />Upcoming</h2><span className="row gap12"><span className="small muted num" data-testid="ov-due">{dueTotal > 0 ? `${money(dueTotal, { cents: false })} due in 14 days` : 'Nothing due in 14 days'}</span><a className="sect-link" href="#/plan">Plan<ChevronRight size={14} /></a></span></div>
-          {groups.length ? <BillList groups={groups} /> : <div className="group pad small muted">Nothing due in the next 30 days.</div>}
+          <div className="group">{cash.map(accountRow)}{cards.map(accountRow)}</div>
         </section>
         <section aria-label="Needs attention" data-testid="home-needs-attention">
-          <div className="section-h"><h2><TriangleAlert />Needs attention{attentionCount > 0 && <span className="count-pill">{attentionCount}</span>}</h2></div>
+          <div className="section-h"><h2><TriangleAlert />Needs attention</h2><a className="sect-link" href="#/calendar">Calendar<ChevronRight size={14} /></a></div>
           <Attention d={data} />
         </section>
       </div>

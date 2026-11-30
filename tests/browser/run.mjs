@@ -15,8 +15,8 @@ await build({ logLevel: 'silent', build: { outDir, emptyOutDir: true } });
 const pv = await preview({ logLevel: 'silent', build: { outDir }, preview: { port: 4181, strictPort: true } });
 const base = 'http://localhost:4181/';
 const session = { access_token: 'demo', refresh_token: 'demo', token_type: 'bearer', expires_in: 3600, expires_at: 4102444800, user: { id: 'demo-user', aud: 'authenticated', email: 'demo@example.test' } };
-const CURRENT = ['/', '/activity', '/accounts', '/accounts/1', '/plan', '/plan?view=calendar', '/plan?view=income', '/plan?filter=archived', '/insights', '/insights/forecast', '/insights/credit', '/settings'];
-const LEGACY = ['/transactions', '/bills', '/bills?tab=income', '/bills?view=calendar', '/bills?tab=paused', '/budget', '/plan/bills', '/plan/budget', '/plan/income', '/plan/calendar', '/plan/forecast', '/credit']; // earlier saved links must still resolve
+const CURRENT = ['/', '/plan', '/accounts', '/accounts/1', '/calendar', '/income', '/credit', '/activity', '/plan?filter=archived', '/insights', '/insights/forecast', '/settings'];
+const LEGACY = ['/plan?view=calendar', '/plan?view=income', '/insights/credit', '/transactions', '/bills', '/bills?tab=income', '/bills?view=calendar', '/bills?tab=paused', '/budget', '/plan/bills', '/plan/budget', '/plan/income', '/plan/calendar', '/plan/forecast', '/credit']; // earlier saved links must still resolve
 const routes = [...CURRENT, ...LEGACY];
 const SHOTS = process.env.SHOTS; if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
 const themes = SHOTS ? ['light', 'dark'] : ['light'];
