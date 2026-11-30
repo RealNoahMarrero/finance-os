@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
-import { ArrowLeftRight, BarChart3, CalendarDays, Coins, CreditCard, Gauge, Home, Landmark, Menu, ListChecks, Minus, Moon, Plus, Receipt, Settings as Cog, Sun } from 'lucide-react';
+import { ArrowLeftRight, BarChart3, CalendarDays, ChevronDown, Coins, CreditCard, Ellipsis, Gauge, Home, Landmark, Menu, ListChecks, Minus, Moon, Plus, Receipt, Settings as Cog, Sun } from 'lucide-react';
 import { useStore } from './store';
 import { SheetHost } from './sheets';
 import { Notice } from './Login';
@@ -49,9 +49,9 @@ export const NAV = [
   { to: '/accounts', key: 'accounts', label: 'Accounts', icon: Landmark },
   { to: '/calendar', key: 'calendar', label: 'Calendar', icon: CalendarDays },
   { to: '/income', key: 'income', label: 'Expected income', icon: Coins },
-  { to: '/credit', key: 'credit', label: 'Credit', icon: CreditCard },
 ];
 export const MORE_NAV = [
+  { to: '/credit', key: 'credit', label: 'Credit', icon: CreditCard },
   { to: '/activity', key: 'activity', label: 'Activity', icon: Receipt },
   { to: '/insights', key: 'insights', label: 'Insights', icon: BarChart3 },
   { to: '/insights/forecast', key: 'forecast', label: 'Forecast', icon: Gauge },
@@ -61,6 +61,8 @@ export const MORE_NAV = [
 export function App() {
   const { data, openModal, status, loadError, refresh, resolvedTheme, toggleTheme } = useStore();
   const r = useRoute();
+  const [moreSaved, setMoreSaved] = useState(() => { try { return localStorage.getItem('fos-nav-more') === '1'; } catch { return false; } });
+  const setMore = (v: boolean) => { setMoreSaved(v); try { localStorage.setItem('fos-nav-more', v ? '1' : '0'); } catch { /* storage unavailable */ } };
 
   // Keyboard: N expense, I income, T transfer, M move money (never while typing or with a dialog open).
   useEffect(() => {
@@ -91,6 +93,9 @@ export function App() {
   if (status === 'loading') return <div className="boot" aria-busy="true" aria-label="Loading your finances"><span className="boot-dot" /></div>;
   if (status === 'error') return <Notice title="Couldn’t load your data" action={<button className="btn primary" onClick={() => void refresh()}>Try again</button>}>{loadError || 'The database didn’t respond.'} Nothing has been changed.</Notice>;
   const here = r.name === 'insights' && r.id === 'forecast' ? 'forecast' : r.name;
+  // More stays open when you open it (remembered), and is always open while you are on one of its pages.
+  const inMore = MORE_NAV.some((n) => n.key === here);
+  const moreOpen = moreSaved || inMore;
   const active = (k: string) => (here === k ? 'page' : undefined);
   const tab = (to: string, key: string, label: string, Icon: typeof Home) => (
     <a href={`#${to}`} aria-current={active(key)}><Icon /><span>{label}</span></a>
@@ -103,19 +108,22 @@ export function App() {
       <aside className="sidebar" aria-label="Main navigation">
         <div className="brand"><div className="brand-mark"><div><i style={{ width: 16 }} /><i style={{ width: 11, opacity: 0.8 }} /><i style={{ width: 7, opacity: 0.6 }} /></div></div><div className="brand-name">Finances</div></div>
         <div className="quick-add" role="group" aria-label="Record">
-          <button className="btn primary" data-testid="add-expense" aria-label="Add transaction: expense (N)" onClick={() => openModal({ type: 'txn', mode: 'add' })}><Minus />Expense<kbd className="kbd">N</kbd></button>
+          <button className="btn qa qa-exp" data-testid="add-expense" aria-label="Add transaction: expense (N)" onClick={() => openModal({ type: 'txn', mode: 'add' })}><Minus />Expense<kbd className="kbd">N</kbd></button>
           <div className="quick-row">
-            <button className="btn" data-testid="add-income" onClick={() => openModal({ type: 'txn', mode: 'add', prefill: { type: 'income' } })} title="New income (I)"><Plus />Income</button>
-            <button className="btn" data-testid="add-transfer" onClick={() => openModal({ type: 'txn', mode: 'add', prefill: { type: 'transfer' } })} title="New transfer (T)"><ArrowLeftRight />Transfer</button>
+            <button className="btn qa qa-inc" data-testid="add-income" onClick={() => openModal({ type: 'txn', mode: 'add', prefill: { type: 'income' } })} title="New income (I)"><Plus />Income</button>
+            <button className="btn qa qa-xfer" data-testid="add-transfer" onClick={() => openModal({ type: 'txn', mode: 'add', prefill: { type: 'transfer' } })} title="New transfer (T)"><ArrowLeftRight />Transfer</button>
           </div>
         </div>
         <nav className="nav" aria-label="Primary">
           {NAV.map((n) => <a key={n.to} href={`#${n.to}`} aria-current={active(n.key)}><n.icon />{n.label}</a>)}
         </nav>
         <div className="side-spacer" />
-        <nav className="nav nav-more" aria-label="More"><div className="nav-label">More</div>
-          {MORE_NAV.map((n) => <a key={n.to} href={`#${n.to}`} aria-current={active(n.key)}><n.icon />{n.label}</a>)}
-          <button className="nav-btn" data-testid="theme-toggle" onClick={toggleTheme} aria-label={`Switch to ${resolvedTheme === 'dark' ? 'light' : 'dark'} mode`}>{resolvedTheme === 'dark' ? <Sun /> : <Moon />}{resolvedTheme === 'dark' ? 'Light mode' : 'Dark mode'}</button>
+        <nav className="nav nav-more" aria-label="More">
+          <button className="nav-btn more-toggle" data-testid="more-toggle" aria-expanded={moreOpen} onClick={() => setMore(!moreOpen)}><Ellipsis />More<ChevronDown className={cn('chev', moreOpen && 'open')} /></button>
+          {moreOpen && <div className="more-items">
+            {MORE_NAV.map((n) => <a key={n.to} href={`#${n.to}`} aria-current={active(n.key)}><n.icon />{n.label}</a>)}
+            <button className="nav-btn" data-testid="theme-toggle" onClick={toggleTheme} aria-label={`Switch to ${resolvedTheme === 'dark' ? 'light' : 'dark'} mode`}>{resolvedTheme === 'dark' ? <Sun /> : <Moon />}{resolvedTheme === 'dark' ? 'Light mode' : 'Dark mode'}</button>
+          </div>}
         </nav>
       </aside>
 

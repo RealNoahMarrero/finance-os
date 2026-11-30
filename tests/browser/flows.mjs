@@ -293,13 +293,13 @@ await test('THEME: quick toggle in the sidebar switches light/dark at once, and 
   await go(page, '/');
   const th = () => page.evaluate(() => document.documentElement.dataset.theme); const stored = () => page.evaluate(() => localStorage.getItem('fos-theme'));
   if (await th() !== 'light') throw new Error('expected light to start');
-  await click(page, 'Dark mode', '[data-testid=theme-toggle]'); if (await th() !== 'dark' || await stored() !== 'dark') throw new Error('did not switch to dark');
-  await click(page, 'Light mode', '[data-testid=theme-toggle]'); if (await th() !== 'light' || await stored() !== 'light') throw new Error('did not switch back');
+  await page.evaluate(() => { const t = document.querySelector('[data-testid=more-toggle]'); if (t && t.getAttribute('aria-expanded') !== 'true') t.click(); }); await sleep(200); await click(page, 'Dark mode', '[data-testid=theme-toggle]'); if (await th() !== 'dark' || await stored() !== 'dark') throw new Error('did not switch to dark');
+  await page.evaluate(() => { const t = document.querySelector('[data-testid=more-toggle]'); if (t && t.getAttribute('aria-expanded') !== 'true') t.click(); }); await sleep(200); await click(page, 'Light mode', '[data-testid=theme-toggle]'); if (await th() !== 'light' || await stored() !== 'light') throw new Error('did not switch back');
   const label = await page.evaluate(() => document.querySelector('[data-testid=theme-toggle]').getAttribute('aria-label')); if (!/Switch to dark mode/.test(label)) throw new Error('aria-label: ' + label);
   // Automatic: follow the device (dark), then the toggle must choose an explicit LIGHT; Settings still offers all three
   await go(page, '/settings'); await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }]); await click(page, 'Auto', '.theme-seg button'); await sleep(300);
   if (await stored() !== 'system' || await th() !== 'dark') throw new Error('automatic did not follow the device: ' + await th());
-  await click(page, 'Light mode', '[data-testid=theme-toggle]'); if (await th() !== 'light' || await stored() !== 'light') throw new Error('toggle from Automatic: ' + await th() + '/' + await stored());
+  await page.evaluate(() => { const t = document.querySelector('[data-testid=more-toggle]'); if (t && t.getAttribute('aria-expanded') !== 'true') t.click(); }); await sleep(200); await click(page, 'Light mode', '[data-testid=theme-toggle]'); if (await th() !== 'light' || await stored() !== 'light') throw new Error('toggle from Automatic: ' + await th() + '/' + await stored());
   const labels = await page.evaluate(() => [...document.querySelectorAll('.theme-seg button')].map((b) => b.innerText.trim())); if (labels.join() !== 'Light,Dark,Auto') throw new Error('Settings options: ' + labels);
 });
 await test('THEME (phone): the More menu has the quick toggle', async () => {
@@ -520,6 +520,8 @@ await test('PLAN rows (phone): the Move money shortcut is visible without hover'
 
 await test('MOVE MONEY keyboard: search, best match highlighted, Tab accepts and advances, Enter never submits, Esc closes, no invalid pairs', async (page) => {
   await go(page, '/plan'); await page.evaluate(() => document.querySelector('[data-testid=plan-move]').click()); await sleep(500);
+  if (await page.evaluate(() => !!document.querySelector('[role=dialog] .picker'))) throw new Error('pickers should stay closed until you choose');
+  await page.evaluate(() => document.querySelector('[data-testid=move-from-btn]').click()); await sleep(300);
   const searchFocused = () => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? '');
   if (await searchFocused() !== 'Search From') throw new Error('From search not focused: ' + await searchFocused());
   const act = () => page.evaluate(() => [...document.querySelectorAll('[role=dialog] [role=option]')].find((o) => o.getAttribute('data-active') === 'true')?.querySelector('.li-title').innerText.trim());
@@ -724,7 +726,7 @@ await test('SYSTEM BARS: theme-color follows the page background in light and da
   await go(page, '/'); const meta = () => page.evaluate(() => document.querySelector('meta[name=theme-color]').getAttribute('content'));
   const bg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
   if (await meta() !== '#f2f2f7' || await bg() !== 'rgb(242, 242, 247)') throw new Error('light: ' + await meta() + ' ' + await bg());
-  await click(page, 'Dark mode', '[data-testid=theme-toggle]'); await sleep(300);
+  await page.evaluate(() => { const t = document.querySelector('[data-testid=more-toggle]'); if (t && t.getAttribute('aria-expanded') !== 'true') t.click(); }); await sleep(200); await click(page, 'Dark mode', '[data-testid=theme-toggle]'); await sleep(300);
   if (await meta() !== '#121214' || await bg() !== 'rgb(18, 18, 20)') throw new Error('dark: ' + await meta() + ' ' + await bg());
   const mf = await page.evaluate(() => fetch('/manifest.webmanifest').then((r) => r.json())); if (mf.theme_color !== '#f2f2f7' || mf.background_color !== '#f2f2f7') throw new Error('manifest colours');
 });

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Archive, ArrowLeftRight, ChevronDown, ChevronRight, Plus, Search, StickyNote, Wallet } from 'lucide-react';
 import { useStore } from '../store';
-import { envelope, groupBills, readyToAssign, upcomingBills, type BillGroup, type Category } from '../data';
+import { billNeed, envelope, groupBills, readyToAssign, upcomingBills, type BillGroup, type Category } from '../data';
 import { cn, diffDays, fmtDate, mon, money, relDay, sum } from '../lib';
 import { CatIcon, Empty, Money, Seg, StatusPill } from '../ui';
 import { PageHead } from '../shared';
@@ -55,7 +55,7 @@ export function Plan({ query }: { query: URLSearchParams }) {
     return { cat, env: envelope(data, cat.id), bill, g: bill ? byBill.get(bill.id) : undefined };
   });
   /** Exactly how much more this item needs: for a bill, the shortfall on every payment due by this month (missed ones included); otherwise what its funding goal still needs. */
-  const needOf = (it: typeof items[number]) => (it.env.avail < 0 ? 0 : it.bill && it.g && !it.g.next.future ? sum(it.g.occs.filter((o) => !o.future), (o) => Math.max(o.short, 0)) : Math.max(it.env.remaining, 0)); // every unpaid payment due by this month, missed ones included
+  const needOf = (it: typeof items[number]) => (it.env.avail < 0 ? 0 : it.bill && !it.bill.paused ? billNeed(data, it.g, it.env.avail) ?? Math.max(it.env.remaining, 0) : Math.max(it.env.remaining, 0));
   const byName = (a: typeof items[number], b: typeof items[number]) => a.cat.name.localeCompare(b.cat.name);
   const order = (a: typeof items[number], b: typeof items[number]) => {
     if (sort === 'name') return byName(a, b);
@@ -120,7 +120,7 @@ export function Plan({ query }: { query: URLSearchParams }) {
           <option value="due">Sort: due date</option><option value="name">Sort: name</option><option value="avail">Sort: available</option><option value="need">Sort: needs most</option></select>
       </div>
 
-      <div className="split-layout">
+      <div className={cn('split-layout', !selOk && 'list-only')}>
         <div>
           {filter === 'archived' ? (
             archived.length === 0 ? <div className="card"><Empty icon={<Archive />} title="No archived items" text="Archived items keep their history and can be restored any time." /></div> : (
@@ -179,21 +179,7 @@ export function Plan({ query }: { query: URLSearchParams }) {
           </>)}
         </div>
 
-        <aside className="card pane" aria-label="Item details">
-          {selOk ? <ItemDetail key={sel!} id={sel!} /> : (
-            <div aria-label="Plan at a glance">
-              <div className="eyebrow">At a glance</div>
-              <div className="kv"><span className="k">In your accounts</span><span className="v num">{money(sum(data.accounts.filter((a) => a.type !== 'credit'), (a) => a.balance), { cents: false })}</span></div>
-              <div className="kv"><span className="k">Set aside in items</span><span className="v num">{money(sum(data.accounts.filter((a) => a.type !== 'credit'), (a) => a.balance) - rta, { cents: false })}</span></div>
-              <div className="kv"><span className="k">Ready to assign</span><span className={cn('v num', rta < 0 && 'neg')}>{money(rta, { cents: false })}</span></div>
-              {[...items.filter((i) => i.env.avail < 0), ...items.filter((i) => i.env.avail >= 0 && i.env.remaining > 0)].slice(0, 5).length > 0 && <div className="eyebrow" style={{ margin: '16px 0 2px' }}>Needs attention</div>}
-              {[...items.filter((i) => i.env.avail < 0), ...items.filter((i) => i.env.avail >= 0 && i.env.remaining > 0)].slice(0, 5).map((i) => (
-                <button key={i.cat.id} className="rowx" style={{ padding: '9px 0' }} onClick={() => setSel(i.cat.id)}><div className="grow"><div className="li-title" style={{ fontSize: 14 }}>{i.cat.name}</div><div className="li-sub">{i.env.avail < 0 ? `Over by ${money(-i.env.avail, { cents: false })}` : `Needs ${money(i.env.remaining, { cents: false })}`}</div></div><ChevronRight size={15} className="muted" /></button>
-              ))}
-              <div className="xs muted" style={{ marginTop: 12 }}>Select an item to see its details, record a payment or move money.</div>
-            </div>
-          )}
-        </aside>
+        {selOk && <aside className="card pane" aria-label="Item details"><ItemDetail key={sel!} id={sel!} /></aside>}
       </div>
     </div>
   );

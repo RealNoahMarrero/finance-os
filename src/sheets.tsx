@@ -540,7 +540,7 @@ export function MoveSheet({ from: f0, to: t0, amount: a0 }: { from?: string; to?
       footer={<button className="btn primary lg" disabled={!valid || saving} onClick={go}>{valid ? `Move ${money(cents)}` : 'Move money'}</button>}>
       <form className="stack gap12" onSubmit={(e) => { e.preventDefault(); void go(); }}>
         <div className="field"><label>From</label>
-          <EnvSelect items={fromItems} value={from} onPick={(id) => { setFrom(id); if (id === to) setTo(''); }} label="From" testid="move-from" placeholder="Choose where the money comes from" disabledIds={(i) => i.avail <= 0} hint={fromHint} autoFocus={!from} /></div>
+          <EnvSelect items={fromItems} value={from} onPick={(id) => { setFrom(id); if (id === to) setTo(''); }} label="From" testid="move-from" placeholder="Choose where the money comes from" disabledIds={(i) => i.avail <= 0} hint={fromHint} /></div>
         <div className="row" style={{ justifyContent: 'center' }}>
           <button type="button" className="btn sm" data-testid="move-swap" onClick={swap} disabled={!from && !to} aria-label="Swap From and To"><ArrowUpDown size={14} />Swap</button>
         </div>
@@ -567,7 +567,6 @@ export function MoveSheet({ from: f0, to: t0, amount: a0 }: { from?: string; to?
           </div>
         )}
         <button type="submit" style={{ display: 'none' }} aria-hidden="true" tabIndex={-1} />
-        <button type="button" className="btn ghost sm" style={{ alignSelf: 'flex-start' }} onClick={() => openModal({ type: 'assign' })}>Assign to several categories at once…</button>
       </form>
     </Sheet>
   );

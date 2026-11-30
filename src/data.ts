@@ -455,3 +455,14 @@ export function matchBillPayment(d: DataState, t: Pick<Txn, 'type' | 'categoryId
   if (t.amount > bill.amount * 2) return { kind: 'ask', bill, due: bill.date, reason: 'large', paidBefore, remaining, missed };
   return { kind: 'ask', bill, due: bill.date, reason: 'full', paidBefore, remaining, missed };
 }
+
+/** How much more a scheduled item needs to cover its unpaid payments up to and including the NEXT one (missed payments first),
+ *  after partial payments already linked to the current occurrence and the money it already holds. Null when nothing is due within the window.
+ *  (A payment due next month still needs money now: it is never "funded" just because it falls in a later month.) */
+export function billNeed(d: DataState, g: BillGroup | undefined, avail: number): number | null {
+  if (!g || !g.occs.length) return null;
+  const firstUpcoming = g.occs.findIndex((o) => o.status !== 'overdue');
+  const upto = firstUpcoming >= 0 ? g.occs.slice(0, firstUpcoming + 1) : g.occs;
+  const due = sum(upto, (o) => o.bill.amount) - paidTowardCurrent(d, g.bill);
+  return Math.max(0, due - Math.max(0, avail));
+}

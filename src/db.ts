@@ -70,7 +70,8 @@ export function toDataState(raw: RawData, today = todayISO()): DataState {
   const lastRecon = new Map<string, string>();
   for (const r of raw.recons) { const k = S(r.account_id); if (!lastRecon.has(k) || r.reconciled_on > lastRecon.get(k)!) lastRecon.set(k, r.reconciled_on); }
 
-  const allAccounts: Account[] = raw.accounts.filter(personal).map((a) => {
+  // Manual order (migration 022; unset = after the ordered ones, by id). Every list, picker and menu uses this order.
+  const allAccounts: Account[] = raw.accounts.filter(personal).sort((x, y) => (x.sort_order ?? 1e9) - (y.sort_order ?? 1e9) || x.id - y.id).map((a) => {
     const b = baseBy.get(S(a.id)); const au = auditBy.get(S(a.id));
     const rec = lastRecon.get(S(a.id));
     const last = [b?.cutover_date, rec].filter(Boolean).sort().pop() ?? null;
@@ -282,6 +283,8 @@ export const setBillArchived = async (id: string, archived: boolean, resumeDate?
 };
 /** Archive / restore a budget category. History, allocations and transactions are never touched. */
 /** Freeform notes on a Plan item. Touches only the notes column (never balances, schedules or history); an empty note clears it. */
+/** Saves the display order of accounts (position = index). Touches only accounts.sort_order. */
+export const setAccountOrder = async (ids: string[]) => { for (let i = 0; i < ids.length; i++) ok(await supabase.from('accounts').update({ sort_order: i + 1 }).eq('id', Number(ids[i]))); };
 export const setCategoryNotes = async (id: string, notes: string) => { ok(await supabase.from('categories').update({ notes: notes.trim() ? notes.trim().slice(0, 2000) : null }).eq('id', Number(id))); };
 export const setCategoryHidden = async (id: string, hidden: boolean) => { ok(await supabase.from('categories').update({ is_hidden: hidden }).eq('id', Number(id))); };
 /** Links an already-recorded transaction to a bill occurrence and moves the bill to its next due date. The unique (bill, due date) record stops a second advance for the same occurrence. */

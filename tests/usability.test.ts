@@ -92,3 +92,16 @@ describe('payment recognition (always asks, or does nothing)', () => {
     expect(matchBillPayment(linked, tx(d, 'Electric', 6000)).kind).toBe('ask');
   });
 });
+
+import { billNeed, envelope, groupBills, upcomingBills } from '../src/data';
+describe('Plan funding label: what a scheduled item still needs', () => {
+  const need = (d: DataState, name: string) => { const b = d.bills.find((x) => x.name === name)!; const g = groupBills(upcomingBills(d, 60)).find((x) => x.bill.id === b.id); return billNeed(d, g, envelope(d, b.categoryId!).avail); };
+  const d = state();
+  it('fully covered next payment → 0 (funded); partly covered → the exact cents still needed', () => { expect(need(d, 'Phone')).toBe(0); expect(need(d, 'Electric')).toBe(3840); });
+  it('missed payments count too: Car Loan owes three $320 payments by Nov 27 and holds $320', () => expect(need(d, 'Car Loan')).toBe(64000));
+  it('a payment due NEXT month with $0 set aside is never "funded" (was: Zip/AES showed funded)', () => {
+    const cats = (tables.categories as { name: string }[]).map((c) => (c.name === 'Rent' ? { ...c, assigned_amount: 0 } : c));
+    expect(need(state({ categories: cats }), 'Rent')).toBe(150000); // Rent is due Dec 1 (next month)
+    expect(need(d, 'Rent')).toBe(0); // and with $1,500 set aside it is genuinely funded
+  });
+});

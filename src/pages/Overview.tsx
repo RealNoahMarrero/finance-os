@@ -71,6 +71,9 @@ export function Overview() {
   const cash = data.accounts.filter((a) => a.type !== 'credit');
   const cards = data.accounts.filter((a) => a.type === 'credit');
   const inSet = cc.cash - rta; // money already given a job in Plan items
+  // Presentation only: Ready to Assign still counts every cash and savings account, exactly as before.
+  const operating = sum(cash.filter((a) => a.type === 'checking' || a.type === 'cash'), (a) => a.balance);
+  const savings = sum(cash.filter((a) => a.type === 'savings'), (a) => a.balance);
   const inc = expectedIncomeSummary(data, 30);
   const projected = rta + inc.guaranteed;
   const tone = (v: number) => (v > 0 ? 'pos' : v < 0 ? 'neg' : '');
@@ -88,24 +91,29 @@ export function Overview() {
   return (
     <div className="page home">
       <PageHead title="Home" sub={fmtDate(data.today, 'long')} />
-      <div className="home-hero">
-        <section className={cn('card pad rta-hero', rta < 0 && 'over')} aria-label="Ready to assign" data-testid="ov-summary">
-          <div className="eyebrow">{rta < 0 ? 'Over-assigned' : 'Ready to assign'}</div>
-          <div className={cn('amt-hero num', tone(rta))} data-testid="ov-rta-value"><Money v={rta} /></div>
-          <div className="small muted" data-testid="ov-cash-line">Cash &amp; savings <b className="num" data-testid="ov-cash">{money(cc.cash)}</b> · in Plan items <b className="num">{money(inSet)}</b></div>
-          <div className="home-actions" role="group" aria-label="Quick actions">
-            <button className="btn primary" data-testid="ov-rta-action" onClick={() => openModal(rta < 0 ? { type: 'move', to: 'rta', amount: -rta } : { type: 'move', from: 'rta' })}><ArrowLeftRight />{rta < 0 ? 'Fix over-assignment' : 'Move money'}</button>
-            <a className="btn" href="#/plan" data-testid="ov-open-plan"><ListChecks />Plan</a>
+      <section className={cn('card pad home-summary', rta < 0 && 'over')} aria-label="Summary" data-testid="ov-summary">
+        <div className="hs-main">
+          <div>
+            <div className="eyebrow">{rta < 0 ? 'Over-assigned' : 'Ready to assign'}</div>
+            <div className={cn('amt-hero num', tone(rta))} data-testid="ov-rta-value"><Money v={rta} /></div>
           </div>
-        </section>
-        <a className="card pad proj-mini" href="#/income" data-testid="ov-income" aria-label="Expected income">
-          <div className="eyebrow">Projected · next 30 days</div>
-          <div className={cn('amt-xl num', tone(projected))} data-testid="ov-projected"><Money v={projected} /></div>
-          <div className="small muted">Ready to assign + <span className="c-proj num" data-testid="ov-income-g">{money(inc.guaranteed)}</span> guaranteed income{inc.anticipated > 0 ? <> · <span className="num">{money(inc.anticipated)}</span> anticipated not counted</> : null}</div>
-          {inc.overdue.length > 0 && <div className="small warn" style={{ marginTop: 6, fontWeight: 560 }}>{plural(inc.overdue.length, 'entry', 'entries')} awaiting confirmation</div>}
-          <span className="sect-link" style={{ marginTop: 10 }} data-testid="ov-income-all">Expected income<ChevronRight size={14} /></span>
-        </a>
-      </div>
+          <a className="hs-proj" href="#/income" data-testid="ov-income" aria-label="Projected Ready to Assign, from Expected income">
+            <div className="eyebrow">Projected · 30 days</div>
+            <div className={cn('amt-lg num', tone(projected))} data-testid="ov-projected"><Money v={projected} /></div>
+            <div className="xs muted">+ <span className="c-proj num" data-testid="ov-income-g">{money(inc.guaranteed)}</span> guaranteed income{inc.overdue.length > 0 ? <span className="warn"> · {inc.overdue.length} to confirm</span> : null}</div>
+          </a>
+        </div>
+        <div className="hs-cash" data-testid="ov-cash-line">
+          <div><span className="muted">Operating cash</span><b className="num" data-testid="ov-operating">{money(operating)}</b></div>
+          <div><span className="muted">Savings</span><b className="num" data-testid="ov-savings">{money(savings)}</b></div>
+          <div><span className="muted">Total</span><b className="num" data-testid="ov-cash">{money(cc.cash)}</b></div>
+          <div><span className="muted">In Plan items</span><b className="num">{money(inSet)}</b></div>
+        </div>
+        <div className="home-actions" role="group" aria-label="Quick actions">
+          <button className="btn primary" data-testid="ov-rta-action" onClick={() => openModal(rta < 0 ? { type: 'move', to: 'rta', amount: -rta } : { type: 'move', from: 'rta' })}><ArrowLeftRight />{rta < 0 ? 'Fix over-assignment' : 'Move money'}</button>
+          <a className="btn" href="#/plan" data-testid="ov-open-plan"><ListChecks />Plan</a>
+        </div>
+      </section>
 
       <div className="home-grid2">
         <section aria-label="Accounts" data-testid="home-accounts">

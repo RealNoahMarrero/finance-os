@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ChevronLeft, ChevronRight, Landmark, Pencil, Plus, Scale } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Landmark, Pencil, Plus, Scale } from 'lucide-react';
 import { useStore } from '../store';
 import { balanceSeries, billOccurrences, liquidTotal, staleness, type Account } from '../data';
 import { addDays, cn, compact, fmtDate, money } from '../lib';
@@ -17,7 +17,8 @@ export function StaleBadge({ a, today }: { a: Account; today: string }) {
 const typeLabel = (a: Account) => (a.type === 'credit' ? 'Credit card' : a.type[0].toUpperCase() + a.type.slice(1));
 
 export function Accounts() {
-  const { data, openModal } = useStore();
+  const { data, openModal, setAccountOrder } = useStore();
+  const [reorder, setReorder] = useState(false);
   if (data.accounts.length === 0) {
     return (
       <div className="page"><PageHead title="Accounts" />
@@ -26,6 +27,20 @@ export function Accounts() {
   }
   const cash = data.accounts.filter((a) => a.type !== 'credit');
   const cards = data.accounts.filter((a) => a.type === 'credit');
+  const move = (list: Account[], i: number, dir: -1 | 1) => {
+    const j = i + dir; if (j < 0 || j >= list.length) return;
+    const next = [...list]; [next[i], next[j]] = [next[j], next[i]];
+    const ids = (list === cash ? [...next, ...cards] : [...cash, ...next]).map((x) => x.id);
+    void setAccountOrder(ids);
+  };
+  const orderRow = (list: Account[]) => (a: Account, i: number) => (
+    <div key={a.id} className="rowx acct-row" data-testid="order-row">
+      <div className="li-ico"><AccountIcon type={a.type} /></div>
+      <div className="grow" style={{ minWidth: 0 }}><div className="li-title ellipsis">{a.name}</div></div>
+      <button className="icon-btn" aria-label={`Move ${a.name} up`} disabled={i === 0} onClick={() => move(list, i, -1)}><ChevronUp /></button>
+      <button className="icon-btn" aria-label={`Move ${a.name} down`} disabled={i === list.length - 1} onClick={() => move(list, i, 1)}><ChevronDown /></button>
+    </div>
+  );
   const row = (a: Account) => {
     const credit = a.type === 'credit'; const util = credit && a.limit ? a.balance / a.limit : 0;
     return (
@@ -40,10 +55,10 @@ export function Accounts() {
   };
   return (
     <div className="page">
-      <PageHead title="Accounts" actions={<button className="btn primary" onClick={() => openModal({ type: 'account-add' })}><Plus />Add account</button>} />
+      <PageHead title="Accounts" actions={<><button className={cn('btn', reorder && 'primary')} data-testid="reorder" onClick={() => setReorder((v) => !v)}>{reorder ? 'Done' : 'Reorder'}</button>{!reorder && <button className="btn primary" onClick={() => openModal({ type: 'account-add' })}><Plus />Add account</button>}</>} />
       <div className="group-h"><h2>Cash &amp; savings</h2><span className="small muted num">{money(liquidTotal(data))}</span></div>
-      <div className="group">{cash.map(row)}</div>
-      {cards.length > 0 && <><div className="group-h"><h2>Credit cards</h2><a className="sect-link" href="#/credit">Credit<ChevronRight size={14} /></a></div><div className="group">{cards.map(row)}</div></>}
+      <div className="group">{reorder ? cash.map(orderRow(cash)) : cash.map(row)}</div>
+      {cards.length > 0 && <><div className="group-h"><h2>Credit cards</h2><a className="sect-link" href="#/credit">Credit<ChevronRight size={14} /></a></div><div className="group">{reorder ? cards.map(orderRow(cards)) : cards.map(row)}</div></>}
       {data.allAccounts.some((x) => x.archived) && (
         <details style={{ marginTop: 18 }} data-testid="archived-accounts">
           <summary className="group-h" style={{ cursor: 'pointer', paddingTop: 0 }}><h2>Archived accounts · {data.allAccounts.filter((x) => x.archived).length}</h2></summary>
