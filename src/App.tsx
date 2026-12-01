@@ -108,7 +108,7 @@ export function App() {
       <aside className="sidebar" aria-label="Main navigation">
         <div className="brand"><div className="brand-mark"><div><i style={{ width: 16 }} /><i style={{ width: 11, opacity: 0.8 }} /><i style={{ width: 7, opacity: 0.6 }} /></div></div><div className="brand-name">Finances</div></div>
         <div className="quick-add">
-          <button className="btn primary add-btn" data-testid="add-txn" aria-keyshortcuts="E" onClick={() => openModal({ type: 'txn', mode: 'add' })}><Plus />Add transaction<kbd className="kbd">E</kbd></button>
+          <button className="btn primary add-btn" data-testid="add-txn" aria-keyshortcuts="E" onClick={() => openModal({ type: 'txn', mode: 'add' })}><Plus />Add transaction</button>
         </div>
         <nav className="nav" aria-label="Primary">
           {NAV.map((n) => <a key={n.to} href={`#${n.to}`} aria-current={active(n.key)}><n.icon />{n.label}</a>)}

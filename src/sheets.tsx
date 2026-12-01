@@ -502,6 +502,8 @@ export function MoveSheet({ from: f0, to: t0, amount: a0 }: { from?: string; to?
   };
   const [to, setTo] = useState(t0 ?? '');
   const [from, setFrom] = useState(() => f0 ?? (t0 ? suggestedFrom(t0, a0 ?? byId(t0)?.need ?? 0) : ''));
+  // Pickers start collapsed, even when a source is prefilled; To opens for you only right after you pick a source yourself.
+  const [pickedFrom, setPickedFrom] = useState(false);
   const [amt, setAmt] = useState(() => {
     const want = a0 ?? (t0 ? byId(t0)?.need ?? 0 : 0);
     const src = f0 ?? (t0 ? suggestedFrom(t0, want) : '');
@@ -540,12 +542,12 @@ export function MoveSheet({ from: f0, to: t0, amount: a0 }: { from?: string; to?
       footer={<button className="btn primary lg" disabled={!valid || saving} onClick={go}>{valid ? `Move ${money(cents)}` : 'Move money'}</button>}>
       <form className="stack gap12" onSubmit={(e) => { e.preventDefault(); void go(); }}>
         <div className="field"><label>From</label>
-          <EnvSelect items={fromItems} value={from} onPick={(id) => { setFrom(id); if (id === to) setTo(''); }} label="From" testid="move-from" placeholder="Choose where the money comes from" disabledIds={(i) => i.avail <= 0} hint={fromHint} /></div>
+          <EnvSelect items={fromItems} value={from} onPick={(id) => { setFrom(id); setPickedFrom(true); if (id === to) setTo(''); }} label="From" testid="move-from" placeholder="Choose where the money comes from" disabledIds={(i) => i.avail <= 0} hint={fromHint} /></div>
         <div className="row" style={{ justifyContent: 'center' }}>
           <button type="button" className="btn sm" data-testid="move-swap" onClick={swap} disabled={!from && !to} aria-label="Swap From and To"><ArrowUpDown size={14} />Swap</button>
         </div>
         <div className="field"><label>To</label>
-          <EnvSelect key={`to-${from}`} items={toItems} value={to} onPick={(id) => { setTo(id); }} label="To" testid="move-to" placeholder="Choose where it goes" hint={toHint} autoFocus={!!from && !to} /></div>
+          <EnvSelect key={`to-${from}`} items={toItems} value={to} onPick={(id) => { setTo(id); }} label="To" testid="move-to" placeholder="Choose where it goes" hint={toHint} autoFocus={pickedFrom && !!from && !to} /></div>
         <div className="field"><label htmlFor="mv-amt">Amount</label>
           <MoneyInput value={amt} onChange={setAmt} invalid={!!problem && cents > 0} autoFocus={!!from && !!to} />
           <div className="row between small" style={{ marginTop: 6, gap: 8, flexWrap: 'wrap' }}>

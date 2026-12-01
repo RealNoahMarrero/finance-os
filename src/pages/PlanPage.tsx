@@ -109,7 +109,7 @@ export function Plan({ query }: { query: URLSearchParams }) {
       {header}
       <div className={cn('rta-bar', rta < 0 && 'over')} style={{ marginBottom: 14 }} aria-label="Ready to Assign" data-testid="rta">
         <div><div className="eyebrow" style={{ color: rta < 0 ? 'var(--neg)' : undefined }}>{rta < 0 ? 'Over-assigned' : 'Ready to assign'}</div><div className={cn('amt-xl num', rta > 0 ? 'pos' : rta < 0 ? 'neg' : '')} data-testid="rta-value"><Money v={rta} /></div></div>
-        <button className="btn primary" data-testid="plan-move" onClick={() => openModal(rta < 0 ? { type: 'move', to: 'rta', amount: -rta } : { type: 'move' })}><ArrowLeftRight />Move money</button>
+        <button className="btn primary" data-testid="plan-move" onClick={() => openModal(rta < 0 ? { type: 'move', to: 'rta', amount: -rta } : { type: 'move', from: 'rta' })}><ArrowLeftRight />Move money</button>
       </div>
 
       <div className="plan-tools">
