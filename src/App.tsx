@@ -64,13 +64,13 @@ export function App() {
   const [moreSaved, setMoreSaved] = useState(() => { try { return localStorage.getItem('fos-nav-more') === '1'; } catch { return false; } });
   const setMore = (v: boolean) => { setMoreSaved(v); try { localStorage.setItem('fos-nav-more', v ? '1' : '0'); } catch { /* storage unavailable */ } };
 
-  // Keyboard: N expense, I income, T transfer, M move money (never while typing or with a dialog open).
+  // Keyboard: E expense, I income, T transfer, M move money (never while typing, in a field, with a modifier, or with a dialog open).
   useEffect(() => {
     const f = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
       if (e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test(t.tagName) || t.isContentEditable || document.querySelector('[role=dialog]') || !data.accounts.length) return;
       const k = e.key.toLowerCase();
-      if (k === 'n') { e.preventDefault(); openModal({ type: 'txn', mode: 'add' }); }
+      if (k === 'e') { e.preventDefault(); openModal({ type: 'txn', mode: 'add' }); }
       else if (k === 'i') { e.preventDefault(); openModal({ type: 'txn', mode: 'add', prefill: { type: 'income' } }); }
       else if (k === 't') { e.preventDefault(); openModal({ type: 'txn', mode: 'add', prefill: { type: 'transfer' } }); }
       else if (k === 'm') { e.preventDefault(); openModal({ type: 'move' }); }
@@ -108,11 +108,9 @@ export function App() {
       <aside className="sidebar" aria-label="Main navigation">
         <div className="brand"><div className="brand-mark"><div><i style={{ width: 16 }} /><i style={{ width: 11, opacity: 0.8 }} /><i style={{ width: 7, opacity: 0.6 }} /></div></div><div className="brand-name">Finances</div></div>
         <div className="quick-add" role="group" aria-label="Record">
-          <button className="btn qa qa-exp" data-testid="add-expense" aria-label="Add transaction: expense (N)" onClick={() => openModal({ type: 'txn', mode: 'add' })}><Minus />Expense<kbd className="kbd">N</kbd></button>
-          <div className="quick-row">
-            <button className="btn qa qa-inc" data-testid="add-income" onClick={() => openModal({ type: 'txn', mode: 'add', prefill: { type: 'income' } })} title="New income (I)"><Plus />Income</button>
-            <button className="btn qa qa-xfer" data-testid="add-transfer" onClick={() => openModal({ type: 'txn', mode: 'add', prefill: { type: 'transfer' } })} title="New transfer (T)"><ArrowLeftRight />Transfer</button>
-          </div>
+          <button className="btn qa qa-exp" data-testid="add-expense" aria-label="Add transaction: expense (E)" aria-keyshortcuts="E" onClick={() => openModal({ type: 'txn', mode: 'add' })}><Minus />Expense<kbd className="kbd">E</kbd></button>
+          <button className="btn qa qa-inc" data-testid="add-income" aria-keyshortcuts="I" onClick={() => openModal({ type: 'txn', mode: 'add', prefill: { type: 'income' } })}><Plus />Income<kbd className="kbd">I</kbd></button>
+          <button className="btn qa qa-xfer" data-testid="add-transfer" aria-keyshortcuts="T" onClick={() => openModal({ type: 'txn', mode: 'add', prefill: { type: 'transfer' } })}><ArrowLeftRight />Transfer<kbd className="kbd">T</kbd></button>
         </div>
         <nav className="nav" aria-label="Primary">
           {NAV.map((n) => <a key={n.to} href={`#${n.to}`} aria-current={active(n.key)}><n.icon />{n.label}</a>)}

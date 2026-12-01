@@ -658,3 +658,11 @@ details.advanced[open] > summary h2::after { content: ' ⌄'; }
   .home-summary .home-actions .btn { flex: 1; justify-content: center; }
   .home-summary .home-actions .btn.ghost { flex-basis: 100%; }
 }
+
+/* Record buttons: three equal, full-width, stacked rows (icon · label · shortcut), each keeping its semantic colour */
+.quick-add .btn.qa { height: 40px; font-size: 14.5px; padding: 0 12px; gap: 10px; width: 100%; }
+.quick-add .btn.qa svg { width: 17px; height: 17px; flex-shrink: 0; }
+.quick-add .btn.qa .kbd { margin-left: auto; }
+/* The sidebar is exactly one window tall: if its content is taller (short windows, More open) it scrolls inside itself
+   instead of spilling below and stretching the page, which made short pages scroll into empty space. */
+.sidebar { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
