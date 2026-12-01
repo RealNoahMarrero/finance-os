@@ -31,6 +31,8 @@ const click = async (page, text, sel = 'button, a, [role=button]') => {
   }
   await sleep(500);
 };
+// The sidebar's Add transaction button opens a small menu; Expense is its first item.
+const openAdd = async (page) => { await page.evaluate(() => document.querySelector('[data-testid=add-txn]').click()); await sleep(150); await page.evaluate(() => document.querySelector('[data-testid=add-expense]').click()); await sleep(500); };
 const toastText = (page) => page.evaluate(() => [...document.querySelectorAll('.toast')].map((t) => t.innerText).join(' | '));
 async function test(name, fn) {
   if (process.env.TRACE) console.error('> ' + name);
@@ -43,7 +45,7 @@ async function test(name, fn) {
 
 await test('add an expense: balance and envelope both change', async (page) => {
   await go(page, '/');
-  await click(page, 'Add transaction');
+  await openAdd(page);
   await page.type('input[aria-label=Amount]', '25.50'); await page.type('#payee', 'Corner Cafe');
   await click(page, 'Dining Out', '.chip'); await click(page, 'Add expense');
   const [acct] = await sql('select balance from accounts where id=1'); const [cat] = await sql('select assigned_amount from categories where id=9');
@@ -133,7 +135,7 @@ await test('missed payments: one Car Loan row with a count, expandable, and Home
   // Upcoming bills now live in Plan and Calendar (Home lists only what needs attention)
 });
 await test('SCHEDULED: a future-dated expense changes no balance until its date', async (page) => {
-  await go(page, '/'); await click(page, 'Add transaction');
+  await go(page, '/'); await openAdd(page);
   await page.type('input[aria-label=Amount]', '40'); await page.type('#payee', 'Future Cafe'); await click(page, 'Dining Out', '.chip');
   await click(page, 'Date, notes, split'); await setVal(page, '#date', '2026-11-25'); await sleep(300);
   const txt = await page.evaluate(() => document.querySelector('[role=dialog]').innerText); if (!/Scheduled: it won/.test(txt)) throw new Error('no scheduled hint');
@@ -330,7 +332,7 @@ await test('PLAN (phone): Has money is reachable in the filter row', async () =>
   await page.close();
 });
 await test('PAYEE autocomplete: best match highlighted, Enter accepts without submitting, Tab accepts and moves on, Esc dismisses, arrows move', async (page) => {
-  await go(page, '/'); await click(page, 'Add transaction'); await page.type('input[aria-label=Amount]', '12');
+  await go(page, '/'); await openAdd(page); await page.type('input[aria-label=Amount]', '12');
   const txns = (await sql('select count(*) n from transactions'))[0].n;
   const opts = () => page.evaluate(() => [...document.querySelectorAll('#payee-list [role=option]')].map((o) => ({ t: o.innerText.split('\n')[0], sel: o.getAttribute('aria-selected') === 'true' })));
   const val = () => page.evaluate(() => document.querySelector('#payee').value);
@@ -357,10 +359,10 @@ await test('PAYEE autocomplete: best match highlighted, Enter accepts without su
   if (await page.evaluate(() => document.activeElement.id === 'payee')) throw new Error('focus did not move on');
 });
 await test('PAYEE autocomplete still files the transaction normally (new and remembered payees)', async (page) => {
-  await go(page, '/'); await click(page, 'Add transaction'); await page.type('input[aria-label=Amount]', '8.25'); await page.focus('#payee'); await page.type('#payee', 'Whole'); await page.keyboard.press('Enter'); await sleep(300);
+  await go(page, '/'); await openAdd(page); await page.type('input[aria-label=Amount]', '8.25'); await page.focus('#payee'); await page.type('#payee', 'Whole'); await page.keyboard.press('Enter'); await sleep(300);
   await click(page, 'Add expense'); await sleep(900);
   const [t] = await sql(`select payee, amount::float a, category_id from transactions order by id desc limit 1`); if (!/^Whole Foods/.test(t.payee) || t.a !== 8.25 || !t.category_id) throw new Error(JSON.stringify(t));
-  await click(page, 'Add transaction'); await page.type('input[aria-label=Amount]', '5'); await page.type('#payee', 'Brand New Place'); await click(page, 'Dining Out', '.chip'); await click(page, 'Add expense'); await sleep(900);
+  await openAdd(page); await page.type('input[aria-label=Amount]', '5'); await page.type('#payee', 'Brand New Place'); await click(page, 'Dining Out', '.chip'); await click(page, 'Add expense'); await sleep(900);
   const [n] = await sql(`select payee from transactions order by id desc limit 1`); if (n.payee !== 'Brand New Place') throw new Error('new payee: ' + n.payee);
 });
 
@@ -387,14 +389,14 @@ const pickCat = async (page, name) => {
   await sleep(250);
 };
 const addTxn = async (page, { amount, payee, cat, date, label = 'Add expense' }) => {
-  await go(page, '/'); await click(page, 'Add transaction'); await page.type('input[aria-label=Amount]', String(amount)); await page.type('#payee', payee);
+  await go(page, '/'); await openAdd(page); await page.type('input[aria-label=Amount]', String(amount)); await page.type('#payee', payee);
   if (cat) await pickCat(page, cat);
   if (date) { await click(page, 'Date, notes, split'); await setVal(page, '#date', date); await sleep(200); }
   await click(page, label); await sleep(1100);
 };
 
 await test('ENTER: never changes the transaction type (Income, Transfer, Expense); submits only a valid form', async (page) => {
-  await go(page, '/'); await click(page, 'Add transaction'); await click(page, 'Income', '.seg button');
+  await go(page, '/'); await openAdd(page); await click(page, 'Income', '.seg button');
   await page.type('input[aria-label=Amount]', '300'); await page.focus('#payee'); const n0 = await nTxn();
   await page.keyboard.press('Enter'); await sleep(400);
   if (await typePressed(page) !== 'Income') throw new Error('Enter in From switched the type to ' + await typePressed(page));
@@ -402,27 +404,27 @@ await test('ENTER: never changes the transaction type (Income, Transfer, Expense
   await page.type('#payee', 'Side Gig'); await page.keyboard.press('Enter'); await sleep(1000);
   const [t] = await sql(`select type, payee, amount::float a from transactions order by id desc limit 1`);
   if (t.type !== 'Income' || t.payee !== 'Side Gig' || t.a !== 300) throw new Error('income not saved as income: ' + JSON.stringify(t));
-  await click(page, 'Add transaction'); await click(page, 'Transfer', '.seg button'); await page.type('input[aria-label=Amount]', '10'); await page.focus('input[aria-label=Amount]');
+  await openAdd(page); await click(page, 'Transfer', '.seg button'); await page.type('input[aria-label=Amount]', '10'); await page.focus('input[aria-label=Amount]');
   await page.keyboard.press('Enter'); await sleep(900);
   if (await dialogOpen(page)) { if (await typePressed(page) !== 'Transfer') throw new Error('Enter flipped Transfer to ' + await typePressed(page)); }
   else { const [x] = await sql(`select type from transactions order by id desc limit 1`); if (x.type !== 'Transfer') throw new Error('Enter in a transfer saved a ' + x.type); }
-  await click(page, 'Add transaction').catch(() => {}); await click(page, 'Expense', '.seg button').catch(() => {});
+  await openAdd(page).catch(() => {}); await click(page, 'Expense', '.seg button').catch(() => {});
 });
 
 await test('TRANSFER: the last SAVED pair is remembered across devices; canceled or unsaved edits never count; invalid accounts fall back', async (page) => {
-  await go(page, '/'); await click(page, 'Add transaction'); await click(page, 'Transfer', '.seg button');
+  await go(page, '/'); await openAdd(page); await click(page, 'Transfer', '.seg button');
   await pickAcct(page, 'txn-to-account', 'Cash'); await pickAcct(page, 'txn-account', 'High-Yield'); await pickAcct(page, 'txn-to-account', 'Everyday'); // the other side is never offered, so free it first
   await page.type('input[aria-label=Amount]', '5'); await click(page, 'Add transfer'); await sleep(1000);
   const [t] = await sql(`select account_id, to_account_id from transactions where type='Transfer' order by id desc limit 1`); if (Number(t.account_id) !== 2 || Number(t.to_account_id) !== 1) throw new Error('setup transfer: ' + JSON.stringify(t));
   const dev2 = await device(); dev2.on('dialog', () => {});
   try {
-    const open = async () => { await go(dev2, '/'); await click(dev2, 'Add transaction'); await click(dev2, 'Transfer', '.seg button'); await sleep(250); };
+    const open = async () => { await go(dev2, '/'); await openAdd(dev2); await click(dev2, 'Transfer', '.seg button'); await sleep(250); };
     await open(); let f = await chosen(dev2, 'From account'), to = await chosen(dev2, 'To account');
     if (f !== 'High-Yield Savings' || to !== 'Everyday Checking') throw new Error(`second device got ${f} -> ${to}`);
     await click(dev2, 'Swap', '[data-testid=txn-swap]'); f = await chosen(dev2, 'From account'); to = await chosen(dev2, 'To account');
     if (f !== 'Everyday Checking' || to !== 'High-Yield Savings') throw new Error('swap did not reverse the accounts');
     await pickAcct(dev2, 'txn-account', 'Cash'); // an unsaved manual change
-    await dev2.keyboard.press('Escape'); await sleep(300); await click(dev2, 'Add transaction'); await click(dev2, 'Transfer', '.seg button'); await sleep(250);
+    await dev2.keyboard.press('Escape'); await sleep(300); await openAdd(dev2); await click(dev2, 'Transfer', '.seg button'); await sleep(250);
     f = await chosen(dev2, 'From account'); to = await chosen(dev2, 'To account');
     if (f !== 'High-Yield Savings' || to !== 'Everyday Checking') throw new Error(`an unsaved change leaked into the preference: ${f} -> ${to}`);
     await sql(`update accounts set is_archived=true where id=2`); await open(); // the remembered From is now archived
@@ -433,7 +435,7 @@ await test('TRANSFER: the last SAVED pair is remembered across devices; canceled
 });
 
 await test('TRANSFER: Swap reverses From/To, keeps the amount, updates the balance previews; balances show beside account names', async (page) => {
-  await go(page, '/'); await click(page, 'Add transaction'); await click(page, 'Transfer', '.seg button');
+  await go(page, '/'); await openAdd(page); await click(page, 'Transfer', '.seg button');
   await page.type('input[aria-label=Amount]', '100');
   await pickAcct(page, 'txn-to-account', 'Cash'); await pickAcct(page, 'txn-account', 'Everyday'); await pickAcct(page, 'txn-to-account', 'High-Yield');
   const prev = () => page.evaluate(() => [...document.querySelectorAll('[data-testid=bal-preview]')].map((e) => e.innerText.replace(/\s+/g, ' ')));
@@ -450,7 +452,7 @@ await test('TRANSFER: Swap reverses From/To, keeps the amount, updates the balan
 
 await test('CATEGORY search: type to filter, best match highlighted, Enter/Tab accept, Esc closes, hidden categories excluded, group shown', async (page) => {
   await sql(`update categories set is_hidden=true where name='Streaming'`);
-  await go(page, '/'); await click(page, 'Add transaction'); await page.type('input[aria-label=Amount]', '9'); await page.type('#payee', 'Cafe X'); const n0 = await nTxn();
+  await go(page, '/'); await openAdd(page); await page.type('input[aria-label=Amount]', '9'); await page.type('#payee', 'Cafe X'); const n0 = await nTxn();
   await click(page, 'All categories', '[data-testid=all-categories]');
   const opts = () => page.evaluate(() => [...document.querySelectorAll('[data-testid=cat-picker] [role=option]')].map((o) => ({ t: o.querySelector('.li-title').innerText.trim(), sub: o.querySelector('.li-sub')?.innerText ?? '', active: o.getAttribute('data-active') === 'true', sel: o.getAttribute('aria-selected') === 'true' })));
   if (await page.evaluate(() => document.activeElement.getAttribute('aria-label')) !== 'Search All categories') throw new Error('search box not focused');

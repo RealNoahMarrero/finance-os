@@ -666,3 +666,9 @@ details.advanced[open] > summary h2::after { content: ' ⌄'; }
 /* The sidebar is exactly one window tall: if its content is taller (short windows, More open) it scrolls inside itself
    instead of spilling below and stretching the page, which made short pages scroll into empty space. */
 .sidebar { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+
+/* One blue Add transaction button; its compact menu opens in place (inside the sidebar, so it is never clipped by the sidebar's own scrolling) */
+.quick-add .add-btn { height: 44px; font-size: 15px; justify-content: flex-start; width: 100%; }
+.quick-add .add-btn .chev { margin-left: auto; width: 16px; height: 16px; transition: transform 0.15s; }
+.quick-add .add-btn .chev.open { transform: rotate(180deg); }
+.add-menu { display: flex; flex-direction: column; gap: 6px; padding: 6px; border-radius: 14px; background: var(--surface); box-shadow: var(--shadow-2); }

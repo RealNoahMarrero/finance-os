@@ -61,6 +61,9 @@ export const MORE_NAV = [
 export function App() {
   const { data, openModal, status, loadError, refresh, resolvedTheme, toggleTheme } = useStore();
   const r = useRoute();
+  const [addOpen, setAddOpen] = useState(false);
+  // The Add menu closes on any click outside it.
+  useEffect(() => { if (!addOpen) return; const f = (e: MouseEvent) => { if (!(e.target as HTMLElement).closest('.quick-add')) setAddOpen(false); }; addEventListener('mousedown', f); return () => removeEventListener('mousedown', f); }, [addOpen]);
   const [moreSaved, setMoreSaved] = useState(() => { try { return localStorage.getItem('fos-nav-more') === '1'; } catch { return false; } });
   const setMore = (v: boolean) => { setMoreSaved(v); try { localStorage.setItem('fos-nav-more', v ? '1' : '0'); } catch { /* storage unavailable */ } };
 
@@ -107,10 +110,15 @@ export function App() {
       <a href="#main" className="sr" onClick={(e) => { e.preventDefault(); document.getElementById('main')?.focus(); }}>Skip to content</a>
       <aside className="sidebar" aria-label="Main navigation">
         <div className="brand"><div className="brand-mark"><div><i style={{ width: 16 }} /><i style={{ width: 11, opacity: 0.8 }} /><i style={{ width: 7, opacity: 0.6 }} /></div></div><div className="brand-name">Finances</div></div>
-        <div className="quick-add" role="group" aria-label="Record">
-          <button className="btn qa qa-exp" data-testid="add-expense" aria-label="Add transaction: expense (E)" aria-keyshortcuts="E" onClick={() => openModal({ type: 'txn', mode: 'add' })}><Minus />Expense<kbd className="kbd">E</kbd></button>
-          <button className="btn qa qa-inc" data-testid="add-income" aria-keyshortcuts="I" onClick={() => openModal({ type: 'txn', mode: 'add', prefill: { type: 'income' } })}><Plus />Income<kbd className="kbd">I</kbd></button>
-          <button className="btn qa qa-xfer" data-testid="add-transfer" aria-keyshortcuts="T" onClick={() => openModal({ type: 'txn', mode: 'add', prefill: { type: 'transfer' } })}><ArrowLeftRight />Transfer<kbd className="kbd">T</kbd></button>
+        <div className="quick-add">
+          <button className="btn primary add-btn" data-testid="add-txn" aria-haspopup="menu" aria-expanded={addOpen} onClick={() => setAddOpen((v) => !v)}><Plus />Add transaction<ChevronDown className={cn('chev', addOpen && 'open')} /></button>
+          {addOpen && (
+            <div className="add-menu" role="menu" aria-label="Add transaction" onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setAddOpen(false); } }}>
+              <button role="menuitem" className="btn qa qa-exp" data-testid="add-expense" aria-keyshortcuts="E" autoFocus onClick={() => { setAddOpen(false); openModal({ type: 'txn', mode: 'add' }); }}><Minus />Expense<kbd className="kbd">E</kbd></button>
+              <button role="menuitem" className="btn qa qa-inc" data-testid="add-income" aria-keyshortcuts="I" onClick={() => { setAddOpen(false); openModal({ type: 'txn', mode: 'add', prefill: { type: 'income' } }); }}><Plus />Income<kbd className="kbd">I</kbd></button>
+              <button role="menuitem" className="btn qa qa-xfer" data-testid="add-transfer" aria-keyshortcuts="T" onClick={() => { setAddOpen(false); openModal({ type: 'txn', mode: 'add', prefill: { type: 'transfer' } }); }}><ArrowLeftRight />Transfer<kbd className="kbd">T</kbd></button>
+            </div>
+          )}
         </div>
         <nav className="nav" aria-label="Primary">
           {NAV.map((n) => <a key={n.to} href={`#${n.to}`} aria-current={active(n.key)}><n.icon />{n.label}</a>)}
