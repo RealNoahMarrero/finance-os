@@ -61,9 +61,6 @@ export const MORE_NAV = [
 export function App() {
   const { data, openModal, status, loadError, refresh, resolvedTheme, toggleTheme } = useStore();
   const r = useRoute();
-  const [addOpen, setAddOpen] = useState(false);
-  // The Add menu closes on any click outside it.
-  useEffect(() => { if (!addOpen) return; const f = (e: MouseEvent) => { if (!(e.target as HTMLElement).closest('.quick-add')) setAddOpen(false); }; addEventListener('mousedown', f); return () => removeEventListener('mousedown', f); }, [addOpen]);
   const [moreSaved, setMoreSaved] = useState(() => { try { return localStorage.getItem('fos-nav-more') === '1'; } catch { return false; } });
   const setMore = (v: boolean) => { setMoreSaved(v); try { localStorage.setItem('fos-nav-more', v ? '1' : '0'); } catch { /* storage unavailable */ } };
 
@@ -111,14 +108,7 @@ export function App() {
       <aside className="sidebar" aria-label="Main navigation">
         <div className="brand"><div className="brand-mark"><div><i style={{ width: 16 }} /><i style={{ width: 11, opacity: 0.8 }} /><i style={{ width: 7, opacity: 0.6 }} /></div></div><div className="brand-name">Finances</div></div>
         <div className="quick-add">
-          <button className="btn primary add-btn" data-testid="add-txn" aria-haspopup="menu" aria-expanded={addOpen} onClick={() => setAddOpen((v) => !v)}><Plus />Add transaction<ChevronDown className={cn('chev', addOpen && 'open')} /></button>
-          {addOpen && (
-            <div className="add-menu" role="menu" aria-label="Add transaction" onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setAddOpen(false); } }}>
-              <button role="menuitem" className="btn qa qa-exp" data-testid="add-expense" aria-keyshortcuts="E" autoFocus onClick={() => { setAddOpen(false); openModal({ type: 'txn', mode: 'add' }); }}><Minus />Expense<kbd className="kbd">E</kbd></button>
-              <button role="menuitem" className="btn qa qa-inc" data-testid="add-income" aria-keyshortcuts="I" onClick={() => { setAddOpen(false); openModal({ type: 'txn', mode: 'add', prefill: { type: 'income' } }); }}><Plus />Income<kbd className="kbd">I</kbd></button>
-              <button role="menuitem" className="btn qa qa-xfer" data-testid="add-transfer" aria-keyshortcuts="T" onClick={() => { setAddOpen(false); openModal({ type: 'txn', mode: 'add', prefill: { type: 'transfer' } }); }}><ArrowLeftRight />Transfer<kbd className="kbd">T</kbd></button>
-            </div>
-          )}
+          <button className="btn primary add-btn" data-testid="add-txn" aria-keyshortcuts="E" onClick={() => openModal({ type: 'txn', mode: 'add' })}><Plus />Add transaction<kbd className="kbd">E</kbd></button>
         </div>
         <nav className="nav" aria-label="Primary">
           {NAV.map((n) => <a key={n.to} href={`#${n.to}`} aria-current={active(n.key)}><n.icon />{n.label}</a>)}
@@ -144,7 +134,7 @@ export function App() {
       <nav className="tabbar" aria-label="Primary">
         {tab('/', '', 'Home', Home)}
         {tab('/plan', 'plan', 'Plan', ListChecks)}
-        <button className="tab" aria-label="Add: expense, income, transfer or move money" data-testid="fab" onClick={() => openModal({ type: 'quick' })}><span className={cn('fab')}><Plus /></span></button>
+        <button className="tab" aria-label="Add transaction" data-testid="fab" onClick={() => openModal({ type: 'txn', mode: 'add' })}><span className={cn('fab')}><Plus /></span></button>
         {tab('/accounts', 'accounts', 'Accounts', Landmark)}
         {tab('/calendar', 'calendar', 'Calendar', CalendarDays)}
       </nav>

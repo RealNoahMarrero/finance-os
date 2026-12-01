@@ -31,8 +31,8 @@ const click = async (page, text, sel = 'button, a, [role=button]') => {
   }
   await sleep(500);
 };
-// The sidebar's Add transaction button opens a small menu; Expense is its first item.
-const openAdd = async (page) => { await page.evaluate(() => document.querySelector('[data-testid=add-txn]').click()); await sleep(150); await page.evaluate(() => document.querySelector('[data-testid=add-expense]').click()); await sleep(500); };
+// The sidebar's Add transaction button opens the New transaction dialog (Expense by default).
+const openAdd = async (page) => { await page.evaluate(() => document.querySelector('[data-testid=add-txn]').click()); await sleep(500); };
 const toastText = (page) => page.evaluate(() => [...document.querySelectorAll('.toast')].map((t) => t.innerText).join(' | '));
 async function test(name, fn) {
   if (process.env.TRACE) console.error('> ' + name);
