@@ -124,7 +124,7 @@ export function Transactions({ query }: { query: URLSearchParams }) {
 
         <aside className="card pane" aria-label="Transaction details">
           {!selTxn ? <ActivityOverview posted={posted} /> : (() => {
-            const t = selTxn; const da = txnDisplayAmount(data, t); const locked = t.adjustment || t.billId || t.incomeId;
+            const t = selTxn; const da = txnDisplayAmount(data, t); const locked = t.adjustment || t.incomeId;
             const a = data.allAccounts.find((x) => x.id === t.accountId); const to = data.allAccounts.find((x) => x.id === t.toAccountId);
             return (<>
               <div className="eyebrow">{t.adjustment ? 'Adjustment' : t.date > data.today ? 'Scheduled' : t.type}</div>

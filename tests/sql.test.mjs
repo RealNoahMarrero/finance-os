@@ -546,3 +546,68 @@ describe('item notes (categories.notes — no migration)', () => {
     await sandbox(async (tx) => { expect((await one(tx, 'select notes from categories where id=2')).notes).not.toBe('hijack'); }); // and the owner’s row is untouched
   });
 });
+
+// ── migration 023: edit, reassign and delete transactions that pay a scheduled item ──
+describe('editing and deleting payment transactions (migration 023)', () => {
+  const mk = async (tx, o) => num(tx, `select fos_create_transaction($1::jsonb)`, [JSON.stringify({ date: '2026-11-10', amount: 118.4, payee: 'Power Co', type: 'Expense', account_id: 1, category_id: 2, ...o })]);
+  const upd = (tx, id, o) => one(tx, `select to_jsonb(fos_update_linked_transaction($1, $2::jsonb)) as r`, [id, JSON.stringify({ date: '2026-11-10', amount: 118.4, payee: 'Power Co', type: 'Expense', account_id: 1, category_id: 2, ...o })]).then((x) => x.r);
+  const del = (tx, id) => one(tx, `select to_jsonb(fos_delete_linked_transaction($1)) as r`, [id]).then((x) => x.r);
+  const snap = async (tx) => ({ bank: await bal(tx, 1), e2: await avail(tx, 2), e9: await avail(tx, 9), rta: await rtaOf(tx), due2: await due(tx, 2), pays: await num(tx, 'select count(*) from bill_payments'), parts: await num(tx, 'select count(*) from bill_partials'), owed5: await owed(tx, 5), txns: await num(tx, 'select count(*) from transactions') });
+
+  it('deleting the latest payment transaction puts the bill back on its due date and restores every balance', () => sandbox(async (tx) => {
+    const s0 = await snap(tx);
+    const id = await mk(tx, {}); await pay(tx, { category_id: 2, due: '2026-11-14', mode: 'link', transaction_id: id });
+    expect(await due(tx, 2)).toBe('2026-12-14');
+    const r = await del(tx, id); expect(r.unlinked.kind).toBe('payment');
+    expect(await snap(tx)).toEqual(s0);
+  }));
+  it('reassigning a payment to an ordinary category reverses the bill and moves the spending', () => sandbox(async (tx) => {
+    const s0 = await snap(tx);
+    const id = await mk(tx, {}); await pay(tx, { category_id: 2, due: '2026-11-14', mode: 'link', transaction_id: id });
+    const r = await upd(tx, id, { category_id: 9, payee: 'Cafe' }); expect(r.mode).toBe('unlinked');
+    const s1 = await snap(tx);
+    expect(s1.due2).toBe('2026-11-14'); expect(s1.pays).toBe(s0.pays); expect(s1.e2).toBeCloseTo(s0.e2, 2); expect(s1.e9).toBeCloseTo(s0.e9 - 118.4, 2);
+    expect(s1.bank).toBeCloseTo(s0.bank - 118.4, 2); expect(s1.txns).toBe(s0.txns + 1);
+    // and it can then be counted toward another scheduled item through the normal path
+    await tx.query(`update categories set due_date='2026-11-20', bill_amount=118.4, is_repeating=true, target_period='Monthly' where id=9`);
+    const r2 = await pay(tx, { category_id: 9, due: '2026-11-20', mode: 'link', transaction_id: id }); expect(r2.settled).toBe(true);
+  }));
+  it('editing the amount of a debt payment keeps the link and re-applies exactly the new reduction', () => sandbox(async (tx) => {
+    const id = await mk(tx, { amount: 320, category_id: 5, payee: 'Loan Co' }); await pay(tx, { category_id: 5, due: '2026-09-27', mode: 'link', transaction_id: id });
+    expect(await owed(tx, 5)).toBe(8080);
+    const r = await upd(tx, id, { amount: 300, category_id: 5, payee: 'Loan Co' }); expect(r.mode).toBe('in_place');
+    expect(await owed(tx, 5)).toBe(8100); expect(await due(tx, 5)).toBe('2026-10-27');
+    expect(await num(tx, `select amount from bill_payments where transaction_id=$1`, [id])).toBe(300);
+    await del(tx, id); expect(await owed(tx, 5)).toBe(8400); expect(await due(tx, 5)).toBe('2026-09-27');
+  }));
+  it('an older payment followed by later ones stays paid (as paid outside the accounts) when its transaction is deleted', () => sandbox(async (tx) => {
+    const a = await mk(tx, { amount: 320, category_id: 5 }); await pay(tx, { category_id: 5, due: '2026-09-27', mode: 'link', transaction_id: a });
+    const b = await mk(tx, { amount: 320, category_id: 5 }); await pay(tx, { category_id: 5, due: '2026-10-27', mode: 'link', transaction_id: b });
+    const bank = await bal(tx, 1), owedNow = await owed(tx, 5);
+    const r = await del(tx, a); expect(r.unlinked.kind).toBe('payment_kept');
+    expect(await due(tx, 5)).toBe('2026-11-27'); expect(await num(tx, `select count(*) from bill_payments where category_id=5`)).toBe(2);
+    expect(await num(tx, `select count(*) from bill_payments where category_id=5 and transaction_id is null`)).toBe(1);
+    expect(await bal(tx, 1)).toBeCloseTo(bank + 320, 2); expect(await owed(tx, 5)).toBe(owedNow);
+  }));
+  it('partial payments: an edit that covers what is due completes the occurrence once; deleting a partial restores everything', () => sandbox(async (tx) => {
+    const s0 = await snap(tx);
+    const p1 = await mk(tx, { amount: 50 }); await pay(tx, { category_id: 2, due: '2026-11-14', mode: 'link', transaction_id: p1, settle: false });
+    const p2 = await mk(tx, { amount: 20 }); await pay(tx, { category_id: 2, due: '2026-11-14', mode: 'link', transaction_id: p2, settle: false });
+    const r = await upd(tx, p2, { amount: 68.4 }); expect(r.settled).toBe(true);
+    expect(await due(tx, 2)).toBe('2026-12-14'); expect(await num(tx, 'select count(*) from bill_payments where category_id=2')).toBe(1); expect(await num(tx, 'select count(*) from bill_partials')).toBe(1);
+    await del(tx, p2); expect(await due(tx, 2)).toBe('2026-11-14'); // the completing payment is undone; p1 counts again as a partial
+    await del(tx, p1);
+    expect(await snap(tx)).toEqual(s0);
+  }));
+  it('ordinary transactions still edit and delete through the same functions; adjustments and received income stay protected', () => sandbox(async (tx) => {
+    const id = await mk(tx, { category_id: 9, amount: 12 });
+    expect((await upd(tx, id, { category_id: 9, amount: 15 })).mode).toBe('plain');
+    expect(await num(tx, 'select amount from transactions where id=$1', [id])).toBe(15);
+    await del(tx, id); expect(await num(tx, 'select count(*) from transactions where id=$1', [id])).toBe(0);
+    const adj = await one(tx, `select to_jsonb(fos_reconcile(1, 100, '2026-11-10')) as r`).then((x) => x.r.adjustment_transaction_id);
+    await fails(tx, `select fos_delete_linked_transaction($1)`, [adj], /adjustments cannot be deleted/);
+  }));
+  it('a stranger cannot call them', async () => {
+    try { await asOwner(db, async (tx) => { await fails(tx, `select fos_delete_linked_transaction(1)`); throw ROLLBACK; }, '00000000-0000-0000-0000-0000000000e2'); } catch (e) { if (e !== ROLLBACK) throw e; }
+  });
+});

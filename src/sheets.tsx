@@ -45,7 +45,7 @@ export function TxnSheet({ mode: initialMode, id, prefill }: { mode: 'add' | 'vi
   const [mode, setMode] = useState(initialMode);
   const [confirmDel, setConfirmDel] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [adv, setAdv] = useState<{ m: Extract<PayMatch, { kind: 'ask' }>; id: string; t: Omit<Txn, 'id'> } | null>(null);
+  const [adv, setAdv] = useState<{ m: Extract<PayMatch, { kind: 'ask' }>; id: string; t: Omit<Txn, 'id'>; edited?: boolean } | null>(null);
   const [payChoice, setPayChoice] = useState<'partial' | 'full' | 'none'>('none');
 
   const seed: Partial<Txn> = existing ?? prefill ?? {};
@@ -158,7 +158,8 @@ export function TxnSheet({ mode: initialMode, id, prefill }: { mode: 'add' | 'vi
   const pickFrom = (id: string) => { if (id === toAccountId) setToAccountId(accountId); setAccountId(id); setAcctTouched(true); setXferTouched(true); };
   const pickTo = (id: string) => { if (id === accountId) setAccountId(toAccountId); setToAccountId(id); setXferTouched(true); };
   const swapAccounts = () => { if (!toAccountId) return; const f = accountId; setAccountId(toAccountId); setToAccountId(f); setXferTouched(true); };
-  const catOptions: PickOption[] = useMemo(() => groupCats(data.categories, data.groups).flatMap(({ g, items }) => items.map((c) => ({ id: c.id, label: c.name, sub: g.name, icon: <CatIcon k={c.icon} /> }))), [data.categories, data.groups]);
+  // One list for everything an expense can belong to: spending categories and scheduled bills alike (a bill IS a Plan item with a schedule).
+  const catOptions: PickOption[] = useMemo(() => groupCats(data.categories, data.groups).flatMap(({ g, items }) => items.map((c) => { const b = data.bills.find((x) => x.categoryId === c.id && !x.paused && x.date); return { id: c.id, label: c.name, sub: b ? `${g.name} · due ${fmtDate(b.date!)} · ${money(b.amount)}` : g.name, icon: <CatIcon k={c.icon} /> }; })), [data.categories, data.groups, data.bills]);
 
   const buildTxn = (): Omit<Txn, 'id'> => {
     const toAcct = acct(toAccountId);
@@ -178,7 +179,15 @@ export function TxnSheet({ mode: initialMode, id, prefill }: { mode: 'add' | 'vi
     setSaving(true);
     const t = buildTxn();
     if (existing) {
-      if (await updateTxn(existing.id, t)) { toast('Transaction updated'); closeModal(); }
+      const r = await updateTxn(existing.id, t);
+      if (r) {
+        const was = r.unlinked && r.unlinked.kind !== 'none' ? (data.bills.find((b) => b.id === r.unlinked!.categoryId) ?? data.archivedBills.find((b) => b.id === r.unlinked!.categoryId)) : undefined;
+        const note = !was ? '' : r.unlinked!.kind === 'payment' ? ` · ${was.name} is due again ${fmtDate(r.unlinked!.due!)}` : r.unlinked!.kind === 'partial' ? ` · no longer counts toward ${was.name}` : ` · ${was.name} ${fmtDate(r.unlinked!.due!)} stays paid`;
+        // moved into a scheduled item (or out of the one it paid): ask, exactly as when recording a new transaction
+        const m = r.mode !== 'in_place' && (t.categoryId !== existing.categoryId || r.mode === 'unlinked') ? matchBillPayment(data, t) : { kind: 'none' as const };
+        if (m.kind === 'ask' && m.bill.id !== r.unlinked?.categoryId) { setPayChoice('none'); setAdv({ m, id: existing.id, t, edited: true }); setSaving(false); toast(`Transaction updated${note}`); return; }
+        toast(`Transaction updated${note}${r.settled ? ' · payment completed' : ''}`); closeModal();
+      }
     } else {
       const newId = await addTxn(t);
       if (newId) {
@@ -196,7 +205,7 @@ export function TxnSheet({ mode: initialMode, id, prefill }: { mode: 'add' | 'vi
   // ── it might be a payment toward a scheduled item: the user decides ──
   if (adv) {
     const { m, t, id: newId } = adv; const { bill } = m;
-    const finish = () => { toast(`${t.type === 'transfer' ? 'Transfer' : 'Expense'} added · ${money(t.amount)}`, () => { void deleteTxn(newId); }); closeModal(); };
+    const finish = () => { if (!adv.edited) toast(`${t.type === 'transfer' ? 'Transfer' : 'Expense'} added · ${money(t.amount)}`, () => { void deleteTxn(newId); }); closeModal(); };
     const left = Math.max(0, m.remaining - t.amount);
     const next = bill.recurring && bill.date ? nextDueDate(bill.period, bill.anchor ?? bill.date, bill.date) : null;
     const advanceText = `Marks ${bill.name} paid${next ? ` and moves it to ${fmtDate(next, 'long')}` : ''}${bill.isDebt ? '; lowers what you owe by the amount paid' : ''}.`;
@@ -248,18 +257,28 @@ export function TxnSheet({ mode: initialMode, id, prefill }: { mode: 'add' | 'vi
     const c = catById(t.categoryId);
     const a = acct(t.accountId); const to = acct(t.toAccountId);
     const sign = t.type === 'income' ? 1 : t.type === 'expense' ? -1 : 0;
+    const locked = t.adjustment || t.incomeId; // reconciliation records and received-income confirmations keep their own flows
+    const pb = t.billId ? data.bills.find((b) => b.id === t.billId) ?? data.archivedBills.find((b) => b.id === t.billId) : undefined;
+    const paidDue = pb ? Object.keys(pb.paid).find((d) => pb.paid[d] === t.id) : undefined;
+    const partialDue = t.billPartial ? (data.billPartials ?? []).find((p) => p.txnId === t.id)?.due : undefined;
+    const latest = pb && paidDue ? !Object.keys(pb.paid).some((d) => d > paidDue) : false;
+    const linkLine = pb ? (t.billPartial ? `Partial payment${partialDue ? ` toward ${fmtDate(partialDue)}` : ''}` : paidDue ? `Payment for ${fmtDate(paidDue)}` : 'Payment') : '';
+    const consequence = !pb ? '' : t.billPartial
+      ? `${money(t.amount)} stops counting toward ${pb.name}${pb.isDebt ? ' and goes back on what you owe' : ''}.`
+      : latest ? `${pb.name} becomes due again on ${fmtDate(paidDue!)}${pb.isDebt ? ', and the amount owed goes back up' : ''}.`
+        : `${pb.name}’s ${paidDue ? fmtDate(paidDue) : ''} payment stays marked paid (as paid outside your accounts), because later payments are recorded.`;
     return (
       <Sheet title="Transaction" onClose={closeModal}
         footer={confirmDel ? (
           <><button className="btn" onClick={() => setConfirmDel(false)}>Keep it</button>
-            <button className="btn primary" disabled={saving} style={{ background: 'var(--neg)', borderColor: 'var(--neg)', color: '#fff' }} onClick={async () => {
+            <button className="btn primary" data-testid="confirm-delete" disabled={saving} style={{ background: 'var(--neg)', borderColor: 'var(--neg)', color: '#fff' }} onClick={async () => {
               setSaving(true); if (await deleteTxn(t.id)) closeModal(); else setSaving(false);
             }}>Delete</button></>
-        ) : t.adjustment || t.billId || t.incomeId ? (
+        ) : locked ? (
           <button className="btn" onClick={closeModal}>Close</button>
         ) : (
-          <><button className="btn danger" onClick={() => setConfirmDel(true)}><Trash />Delete</button>
-            <button className="btn primary" onClick={() => setMode('edit')}>Edit</button></>
+          <><button className="btn danger" data-testid="txn-delete" onClick={() => setConfirmDel(true)}><Trash />Delete</button>
+            <button className="btn primary" data-testid="txn-edit" onClick={() => setMode('edit')}>Edit</button></>
         )}>
         <div style={{ textAlign: 'center', padding: '8px 0 20px' }}>
           <div className="muted small" style={{ marginBottom: 4 }}>{t.payee}</div>
@@ -271,16 +290,21 @@ export function TxnSheet({ mode: initialMode, id, prefill }: { mode: 'add' | 'vi
             {t.splits?.length ? <StatusPill status="planned"><Split />Split · {t.splits.length} categories</StatusPill> : null}
           </div>
         </div>
+        {confirmDel ? (
+          <div className="stack gap12" data-testid="delete-explain">
+            <div className="small">Delete this {t.type === 'income' ? 'income' : t.type === 'transfer' ? 'transfer' : 'expense'} of <b className="num">{money(t.amount)}</b>? Account balances{c ? ` and ${c.name}’s available money` : ''} go back to what they were without it.</div>
+            {consequence && <Callout tone="warn">{consequence}</Callout>}
+          </div>
+        ) : (<>
         <div>
           <div className="kv"><span className="k">Account</span><span className="v">{a?.name}{to ? ` → ${to.name}` : ''}</span></div>
-          {!t.splits?.length && t.type !== 'transfer' && !t.adjustment && <div className="kv"><span className="k">Category</span><span className="v">{c ? c.name : t.type === 'income' ? 'Ready to Assign' : 'Uncategorized'}</span></div>}
+          {!t.splits?.length && !t.adjustment && (t.type === 'expense' || (t.type === 'transfer' && c)) && <div className="kv" data-testid="txn-plan-item"><span className="k">{t.type === 'transfer' ? 'Counts toward' : 'Plan item'}</span><span className="v" style={{ textAlign: 'right' }}>{c ? c.name : 'Uncategorized'}{linkLine && <div className="xs muted">{linkLine}</div>}</span></div>}
+          {t.type === 'income' && !t.adjustment && <div className="kv"><span className="k">Goes to</span><span className="v">Ready to Assign</span></div>}
           {t.splits?.map((s) => <div className="kv" key={s.categoryId}><span className="k">{catById(s.categoryId)?.name}</span><span className="v num">{money(s.amount)}</span></div>)}
-          {t.type === 'transfer' && c && <div className="kv"><span className="k">Counts toward</span><span className="v">{c.name}</span></div>}
-          {t.billId && <div className="kv"><span className="k">Bill</span><span className="v">{data.bills.find((b) => b.id === t.billId)?.name}</span></div>}
           <div className="kv"><span className="k">Notes</span><span className="v" style={{ maxWidth: 260 }}>{t.notes || <span className="muted">—</span>}</span></div>
         </div>
-        {(t.adjustment || t.billId || t.incomeId) && <div style={{ marginTop: 14 }}><Callout>{t.adjustment ? 'Reconciliation adjustments are a permanent record and can’t be edited or deleted.' : t.billId ? `This transaction counts as ${t.billPartial ? 'a partial' : 'a'} payment toward ${data.bills.find((b) => b.id === t.billId)?.name ?? 'a scheduled item'}. Undo the payment from that item first if it needs changing.` : 'This transaction confirms received income, so it is locked.'}</Callout></div>}
-        {t.type === 'income' && !t.adjustment && !t.incomeId && <div style={{ marginTop: 14 }}><Callout>Income lands in <b>Ready to Assign</b>, then you give it a job in Budget.</Callout></div>}
+        {locked && <div style={{ marginTop: 14 }}><Callout>{t.adjustment ? 'Reconciliation adjustments are a permanent record and can’t be edited or deleted.' : 'This transaction confirms received income. Change it from Expected income.'}</Callout></div>}
+        </>)}
       </Sheet>
     );
   }
@@ -321,7 +345,7 @@ export function TxnSheet({ mode: initialMode, id, prefill }: { mode: 'add' | 'vi
 
         {type === 'expense' && !splitOn && (
           <div className="field" style={{ marginTop: 16 }}>
-            <label>Category</label>
+            <label>Plan item</label>
             <div className="chips">
               {chipCats.map((k) => { const c = catById(k)!; return <button type="button" key={k} className="chip" aria-pressed={categoryId === k} onClick={() => { setCategoryId(k); setCatTouched(true); setAutoCat(false); }}><CatIcon k={c.icon} />{c.name}</button>; })}
               <button type="button" ref={allCatsBtn} className="chip" data-testid="all-categories" aria-expanded={showAllCats} aria-haspopup="listbox" onClick={() => setShowAllCats((v) => !v)}>{showAllCats ? 'Hide' : 'All categories'}</button>

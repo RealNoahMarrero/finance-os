@@ -586,17 +586,45 @@ await test('PAYMENT: before the due date, after the due date and overpayment all
   await addTxn(page, { amount: 1500, payee: 'Landlord', cat: 'Rent' }); if (await dialogOpen(page)) throw new Error('far-too-early rent should not ask');
   await addTxn(page, { amount: 300, payee: 'PhoneCo', cat: 'Phone' }); q = await question(page); if (!/Is this a payment toward Phone\?/.test(q)) throw new Error('unusually large should ask with options: ' + q.slice(0, 140));
 });
-await test('PAYMENT: a linked transaction is locked (no edit/delete) and says why', async (page) => {
-  await addTxn(page, { amount: 85, payee: 'Phone Co', cat: 'Phone' }); await click(page, 'Mark paid and advance', '[data-testid=advance-due]'); await sleep(1000);
+const openTxnFromActivity = async (page, payee) => {
   await go(page, '/activity'); await sleep(300);
-  const hit = await page.evaluate(() => { const r = [...document.querySelectorAll('button')].find((x) => /Phone Co/.test(x.innerText) && x.offsetParent); if (!r) return false; r.click(); return true; });
-  if (!hit) throw new Error('row not found');
-  await sleep(500);
-  const pane = await page.evaluate(() => document.querySelector('.pane')?.innerText ?? ''); if (/Delete…/.test(pane)) throw new Error('a linked transaction offers Delete');
-  await click(page, 'Details', '.pane button'); await sleep(400);
-  const d = await page.evaluate(() => document.querySelector('[role=dialog]')?.innerText ?? '');
-  if (/\bDelete\b/.test(d) || /\bEdit\b/.test(d)) throw new Error('linked transaction can be changed: ' + d.slice(0, 200));
-  if (!/counts as a payment toward Phone/.test(d)) throw new Error('no explanation: ' + d.slice(0, 260));
+  await page.evaluate((p) => [...document.querySelectorAll('button')].find((x) => x.innerText.includes(p) && x.offsetParent).click(), payee); await sleep(400);
+  await click(page, 'Edit', '.pane button'); await sleep(400); // the pane opens the transaction (view for payments is reached via Edit/Details)
+};
+const phoneState = () => sql(`select (select due_date::text from categories where id=3) d, (select count(*) from bill_payments where category_id=3) bp, (select balance::float from accounts where id=1) b, (select count(*) from transactions) n`).then((r) => r[0]);
+await test('PAYMENT TXN: a payment transaction shows one Plan item line, and Delete explains and reverses the payment', async (page) => {
+  const s0 = await phoneState();
+  await addTxn(page, { amount: 85, payee: 'Phone Co', cat: 'Phone' }); await click(page, 'Mark paid and advance', '[data-testid=advance-due]'); await sleep(1000);
+  const [t] = await sql(`select id from transactions order by id desc limit 1`);
+  await go(page, '/activity'); await page.evaluate((id) => {}, t.id);
+  await page.evaluate(() => [...document.querySelectorAll('button')].find((x) => /Phone Co/.test(x.innerText) && x.offsetParent).click()); await sleep(400);
+  const pane = await page.evaluate(() => document.querySelector('.pane').innerText); if (!/Delete…/.test(pane)) throw new Error('payment transaction offers no Delete');
+  await click(page, 'Delete…', '.pane button'); await sleep(400);
+  const v = await page.evaluate(() => document.querySelector('[role=dialog]').innerText);
+  if (!/Plan item/.test(v) || !/Payment for Nov 22/.test(v) || /\bBill\b/.test(v)) throw new Error('view: ' + v.slice(0, 300));
+  await click(page, 'Delete', '[data-testid=txn-delete]'); await sleep(300);
+  const ex = await page.evaluate(() => document.querySelector('[data-testid=delete-explain]').innerText); if (!/Phone becomes due again on Nov 22/.test(ex)) throw new Error('explanation: ' + ex);
+  await click(page, 'Delete', '[data-testid=confirm-delete]'); await sleep(1000);
+  const s1 = await phoneState(); if (JSON.stringify(s0) !== JSON.stringify(s1)) throw new Error('not fully reversed: ' + JSON.stringify([s0, s1]));
+});
+await test('PAYMENT TXN: moving a payment to an ordinary Plan item reverses the bill and moves the spending', async (page) => {
+  const s0 = await phoneState(); const d0 = (await sql(`select assigned_amount::float v from categories where id=9`))[0].v;
+  await addTxn(page, { amount: 85, payee: 'Phone Co', cat: 'Phone' }); await click(page, 'Mark paid and advance', '[data-testid=advance-due]'); await sleep(1000);
+  await go(page, '/activity'); await page.evaluate(() => [...document.querySelectorAll('button')].find((x) => /Phone Co/.test(x.innerText) && x.offsetParent).click()); await sleep(400);
+  await click(page, 'Edit', '.pane button'); await sleep(500);
+  await pickCat(page, 'Dining Out'); await click(page, 'Save changes'); await sleep(1100);
+  const s1 = await phoneState(); const [c] = await sql(`select category_id from transactions order by id desc limit 1`); const d1 = (await sql(`select assigned_amount::float v from categories where id=9`))[0].v;
+  if (s1.d !== s0.d || s1.bp !== s0.bp || Number(c.category_id) !== 9 || Math.abs(d1 - (d0 - 85)) > 0.001 || Math.abs(s1.b - (s0.b - 85)) > 0.001) throw new Error(JSON.stringify({ s0, s1, c, d0, d1 }));
+  const tt = await toastText(page); if (!/Phone is due again/.test(tt)) throw new Error('toast: ' + tt);
+});
+await test('PAYMENT TXN: moving an ordinary expense into a scheduled item asks, and Mark paid links it once', async (page) => {
+  await addTxn(page, { amount: 85, payee: 'Misc Store', cat: 'Dining Out' });
+  await go(page, '/activity'); await page.evaluate(() => [...document.querySelectorAll('button')].find((x) => /Misc Store/.test(x.innerText) && x.offsetParent).click()); await sleep(400);
+  await click(page, 'Edit', '.pane button'); await sleep(500);
+  await pickCat(page, 'Phone'); await click(page, 'Save changes'); await sleep(1100);
+  const q = await page.evaluate(() => document.querySelector('[role=dialog]')?.innerText ?? ''); if (!/Is this your Phone payment\?/.test(q)) throw new Error('no question: ' + q.slice(0, 120));
+  await click(page, 'Mark paid and advance', '[data-testid=advance-due]'); await sleep(1000);
+  const s = await phoneState(); if (s.d !== '2026-12-22' || Number(s.bp) !== 2) throw new Error(JSON.stringify(s));
 });
 await test('PAYMENT: a smaller amount asks with options; partial is tracked by explicit link; the completing payment settles; unrelated spending never counts', async (page) => {
   await sql(`insert into transactions (date, amount, payee, category_id, account_id, type, entity_id, status) values ('2026-11-08', 40, 'Unrelated Electric Thing', 2, 1, 'Expense', 'personal', 'posted')`);

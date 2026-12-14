@@ -41,7 +41,7 @@ interface Store {
   /** The appearance actually showing (Automatic resolves to light or dark), and a one-click switch to the other one. */
   resolvedTheme: 'light' | 'dark'; toggleTheme: () => void;
   addTxn: (t: Omit<Txn, 'id'>) => Promise<Opt<string>>;
-  updateTxn: (id: string, t: Omit<Txn, 'id'>) => Promise<boolean>;
+  updateTxn: (id: string, t: Omit<Txn, 'id'>) => Promise<db.TxnEditResult | undefined>;
   deleteTxn: (id: string) => Promise<boolean>;
   assign: (amounts: Record<string, number>) => Promise<boolean>;
   moveMoney: (from: string, to: string, amount: number) => Promise<boolean>;
@@ -165,12 +165,14 @@ export function StoreProvider({ children, email }: { children: ReactNode; email:
   const signOut = useCallback(async () => { await supabase.auth.signOut(); }, []);
 
   const addTxn: Store['addTxn'] = useCallback(async (t) => { const r = await run(() => db.createTxn(t)); return r.ok ? r.value : undefined; }, [run]);
-  const updateTxn: Store['updateTxn'] = useCallback(async (id, t) => (await run(() => db.updateTxn(id, t))).ok, [run]);
+  const updateTxn: Store['updateTxn'] = useCallback(async (id, t) => { const r = await run(() => db.updateTxn(id, t)); return r.ok ? r.value : undefined; }, [run]);
   const deleteTxn: Store['deleteTxn'] = useCallback(async (id) => {
+    const wasPayment = !!data.txns.find((t) => t.id === id)?.billId;
     const r = await run(() => db.deleteTxn(id));
-    if (r.ok) { const copy = r.value; toast('Transaction deleted', () => { void addTxn(copy); }); }
+    // Undo re-adds the transaction; a payment it made was reversed and is not re-made silently, so a payment delete has no Undo.
+    if (r.ok) { const copy = r.value; if (wasPayment) toast('Transaction deleted · payment reversed'); else toast('Transaction deleted', () => { void addTxn(copy); }); }
     return r.ok;
-  }, [run, toast, addTxn]);
+  }, [run, toast, addTxn, data.txns]);
   const assign: Store['assign'] = useCallback(async (a) => (await run(() => db.assignMoney(a))).ok, [run]);
   const moveMoney: Store['moveMoney'] = useCallback(async (f, t, a) => (await run(() => db.moveMoney(f, t, a))).ok, [run]);
   const setTarget: Store['setTarget'] = useCallback(async (id, t) => (await run(() => db.setCategoryTarget(id, t))).ok, [run]);
