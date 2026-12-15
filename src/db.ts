@@ -187,7 +187,7 @@ function txnPayload(t: Omit<Txn, 'id'>, requestId?: string) {
   };
 }
 export const createTxn = async (t: Omit<Txn, 'id'>, requestId = newRequestId()) => String(ok(await supabase.rpc('fos_create_transaction', { p: txnPayload(t, requestId) })));
-export interface TxnEditResult { mode: 'plain' | 'in_place' | 'unlinked'; settled?: boolean; unlinked?: { kind: 'none' | 'partial' | 'payment' | 'payment_kept'; categoryId?: string; due?: string } }
+export interface TxnEditResult { mode: 'plain' | 'in_place' | 'unlinked'; settled?: boolean; unlinked?: { kind: 'none' | 'partial' | 'payment'; categoryId?: string; due?: string } }
 const linkInfo = (u: Row | undefined) => (u ? { kind: u.kind, categoryId: u.category_id ? S(u.category_id) : undefined, due: u.due ?? undefined } : undefined);
 /** Edit any transaction. A payment transaction keeps its payment in step (same item), or the payment is reversed first (moved elsewhere) — atomically. */
 export const updateTxn = async (id: string, t: Omit<Txn, 'id'>): Promise<TxnEditResult> => {

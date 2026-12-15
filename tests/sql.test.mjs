@@ -580,14 +580,19 @@ describe('editing and deleting payment transactions (migration 023)', () => {
     expect(await num(tx, `select amount from bill_payments where transaction_id=$1`, [id])).toBe(300);
     await del(tx, id); expect(await owed(tx, 5)).toBe(8400); expect(await due(tx, 5)).toBe('2026-09-27');
   }));
-  it('an older payment followed by later ones stays paid (as paid outside the accounts) when its transaction is deleted', () => sandbox(async (tx) => {
+  it('deleting an OLDER payment reopens that occurrence (later payments stay paid); paying it again skips ahead past the paid ones', () => sandbox(async (tx) => {
     const a = await mk(tx, { amount: 320, category_id: 5 }); await pay(tx, { category_id: 5, due: '2026-09-27', mode: 'link', transaction_id: a });
     const b = await mk(tx, { amount: 320, category_id: 5 }); await pay(tx, { category_id: 5, due: '2026-10-27', mode: 'link', transaction_id: b });
     const bank = await bal(tx, 1), owedNow = await owed(tx, 5);
-    const r = await del(tx, a); expect(r.unlinked.kind).toBe('payment_kept');
-    expect(await due(tx, 5)).toBe('2026-11-27'); expect(await num(tx, `select count(*) from bill_payments where category_id=5`)).toBe(2);
-    expect(await num(tx, `select count(*) from bill_payments where category_id=5 and transaction_id is null`)).toBe(1);
-    expect(await bal(tx, 1)).toBeCloseTo(bank + 320, 2); expect(await owed(tx, 5)).toBe(owedNow);
+    const r = await del(tx, a); expect(r.unlinked.kind).toBe('payment'); expect(r.unlinked.reopened_older).toBe(true);
+    expect(await due(tx, 5)).toBe('2026-09-27'); // the reopened occurrence is the oldest unpaid one again
+    expect(await num(tx, `select count(*) from bill_payments where category_id=5`)).toBe(1); // Oct stays paid
+    expect(await num(tx, `select count(*) from bill_payments where category_id=5 and transaction_id is null`)).toBe(0); // nothing marked paid elsewhere
+    expect(await bal(tx, 1)).toBeCloseTo(bank + 320, 2); expect(await owed(tx, 5)).toBe(owedNow + 320);
+    const c = await mk(tx, { amount: 320, category_id: 5 }); await pay(tx, { category_id: 5, due: '2026-09-27', mode: 'link', transaction_id: c });
+    expect(await due(tx, 5)).toBe('2026-11-27'); // Sep paid → skips the already-paid Oct
+    await tx.query(`select fos_unpay_bill(5, '2026-10-27', false)`); // undoing the later one never jumps past an earlier unpaid date
+    expect(await due(tx, 5)).toBe('2026-10-27');
   }));
   it('partial payments: an edit that covers what is due completes the occurrence once; deleting a partial restores everything', () => sandbox(async (tx) => {
     const s0 = await snap(tx);

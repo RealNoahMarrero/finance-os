@@ -182,7 +182,7 @@ export function TxnSheet({ mode: initialMode, id, prefill }: { mode: 'add' | 'vi
       const r = await updateTxn(existing.id, t);
       if (r) {
         const was = r.unlinked && r.unlinked.kind !== 'none' ? (data.bills.find((b) => b.id === r.unlinked!.categoryId) ?? data.archivedBills.find((b) => b.id === r.unlinked!.categoryId)) : undefined;
-        const note = !was ? '' : r.unlinked!.kind === 'payment' ? ` · ${was.name} is due again ${fmtDate(r.unlinked!.due!)}` : r.unlinked!.kind === 'partial' ? ` · no longer counts toward ${was.name}` : ` · ${was.name} ${fmtDate(r.unlinked!.due!)} stays paid`;
+        const note = !was ? '' : r.unlinked!.kind === 'payment' ? ` · ${was.name} is due again ${fmtDate(r.unlinked!.due!)}` : ` · no longer counts toward ${was.name}`;
         // moved into a scheduled item (or out of the one it paid): ask, exactly as when recording a new transaction
         const m = r.mode !== 'in_place' && (t.categoryId !== existing.categoryId || r.mode === 'unlinked') ? matchBillPayment(data, t) : { kind: 'none' as const };
         if (m.kind === 'ask' && m.bill.id !== r.unlinked?.categoryId) { setPayChoice('none'); setAdv({ m, id: existing.id, t, edited: true }); setSaving(false); toast(`Transaction updated${note}`); return; }
@@ -207,7 +207,8 @@ export function TxnSheet({ mode: initialMode, id, prefill }: { mode: 'add' | 'vi
     const { m, t, id: newId } = adv; const { bill } = m;
     const finish = () => { if (!adv.edited) toast(`${t.type === 'transfer' ? 'Transfer' : 'Expense'} added · ${money(t.amount)}`, () => { void deleteTxn(newId); }); closeModal(); };
     const left = Math.max(0, m.remaining - t.amount);
-    const next = bill.recurring && bill.date ? nextDueDate(bill.period, bill.anchor ?? bill.date, bill.date) : null;
+    let next = bill.recurring && bill.date ? nextDueDate(bill.period, bill.anchor ?? bill.date, bill.date) : null;
+    for (let i = 0; next && bill.paid[next] && i < 60; i++) next = nextDueDate(bill.period, bill.anchor ?? bill.date!, next);
     const advanceText = `Marks ${bill.name} paid${next ? ` and moves it to ${fmtDate(next, 'long')}` : ''}${bill.isDebt ? '; lowers what you owe by the amount paid' : ''}.`;
     const opts: { v: 'partial' | 'full' | 'none'; title: string; text: string }[] = [
       ...(m.reason === 'partial' ? [{ v: 'partial' as const, title: 'A partial payment', text: `${money(t.amount)} toward ${bill.name}${m.paidBefore > 0 ? ` (${money(m.paidBefore)} already paid)` : ''}. ${money(left)} stays due.` }] : []),
@@ -266,7 +267,7 @@ export function TxnSheet({ mode: initialMode, id, prefill }: { mode: 'add' | 'vi
     const consequence = !pb ? '' : t.billPartial
       ? `${money(t.amount)} stops counting toward ${pb.name}${pb.isDebt ? ' and goes back on what you owe' : ''}.`
       : latest ? `${pb.name} becomes due again on ${fmtDate(paidDue!)}${pb.isDebt ? ', and the amount owed goes back up' : ''}.`
-        : `${pb.name}’s ${paidDue ? fmtDate(paidDue) : ''} payment stays marked paid (as paid outside your accounts), because later payments are recorded.`;
+        : `${pb.name}’s ${paidDue ? fmtDate(paidDue) : ''} payment becomes unpaid again${pb.isDebt ? ' and the amount owed goes back up' : ''}. Later payments stay paid.`;
     return (
       <Sheet title="Transaction" onClose={closeModal}
         footer={confirmDel ? (
@@ -635,7 +636,8 @@ export function BillSheet({ billId, date }: { billId: string; date: string }) {
   const linked = data.txns.find((t) => t.id === linkId);
   const payCents = tab === 'link' ? linked?.amount ?? 0 : cents;
   const partial = payCents > 0 && paidSoFar + payCents < bill.amount; // still short of the full payment, counting only explicitly linked earlier partials
-  const next = bill.recurring && bill.date ? nextDueDate(bill.period, bill.anchor ?? bill.date, bill.date) : null;
+  let next = bill.recurring && bill.date ? nextDueDate(bill.period, bill.anchor ?? bill.date, bill.date) : null;
+  for (let i = 0; next && bill.paid[next] && i < 60; i++) next = nextDueDate(bill.period, bill.anchor ?? bill.date!, next);
   const valid = tab === 'pay' ? cents > 0 && !!a && paidOn <= data.today : tab === 'link' ? !!linked : cents > 0;
 
   const confirm = async () => {

@@ -18,11 +18,28 @@ const LOCAL = process.env.FOS_LOCAL_PG;
 const envFile = path.join(root, '.env.admin');
 const env = fs.existsSync(envFile) ? Object.fromEntries(fs.readFileSync(envFile, 'utf8').split(/\r?\n/).filter((l) => l.includes('=') && !l.startsWith('#')).map((l) => [l.slice(0, l.indexOf('=')).trim(), l.slice(l.indexOf('=') + 1).trim().replace(/^["']|["']$/g, '')])) : {};
 const TOKEN = env.SUPABASE_ACCESS_TOKEN; const URL_ = env.NEXT_PUBLIC_SUPABASE_URL; const ANON = env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-if (!LOCAL && (!TOKEN || !URL_)) { console.error('.env.admin needs SUPABASE_ACCESS_TOKEN and NEXT_PUBLIC_SUPABASE_URL'); process.exit(1); }
+// CLI mode: set FOS_CLI_WORKDIR to a folder where the Supabase CLI is linked to this project (`supabase link --project-ref <ref> --workdir <dir>`).
+// Queries then go through the CLI's own signed-in session (the same Management API endpoint), so no token is read or handled by this script.
+const CLI = process.env.FOS_CLI_WORKDIR;
+if (!LOCAL && !CLI && (!TOKEN || !URL_)) { console.error('.env.admin needs SUPABASE_ACCESS_TOKEN and NEXT_PUBLIC_SUPABASE_URL (or set FOS_CLI_WORKDIR to use a signed-in Supabase CLI)'); process.exit(1); }
+if (CLI && !URL_) { console.error('.env.admin needs NEXT_PUBLIC_SUPABASE_URL'); process.exit(1); }
 const ref = URL_ ? new globalThis.URL(URL_).hostname.split('.')[0] : 'local';
 const api = (p, o = {}) => fetch(`https://api.supabase.com/v1/projects/${ref}${p}`, { ...o, headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json', ...(o.headers || {}) } });
 
+const CLI_JS = path.join(process.env.APPDATA || '', 'npm', 'node_modules', 'supabase', 'dist', 'supabase.js');
 async function sql(query) {
+  if (CLI) {
+    const linked = fs.readFileSync(path.join(CLI, 'supabase', '.temp', 'project-ref'), 'utf8').trim();
+    if (linked !== ref) throw new Error(`The CLI in ${CLI} is linked to ${linked}, not ${ref}. Refusing to run.`);
+    const tmp = path.join(CLI, `q-${process.pid}-${Date.now()}.sql`); fs.writeFileSync(tmp, query);
+    try {
+      const out = execFileSync(process.execPath, [CLI_JS, 'db', 'query', '--linked', '--workdir', CLI, '-o', 'json', '--file', tmp], { encoding: 'utf8', maxBuffer: 1 << 30, stdio: ['ignore', 'pipe', 'pipe'] });
+      await new Promise((res) => setTimeout(res, 300));
+      const body = JSON.parse(out.slice(out.indexOf('{'), out.lastIndexOf('}') + 1));
+      return body.rows ?? [];
+    } catch (e) { throw new Error(String(e.stderr || e.stdout || e.message).replace(/A new version of Supabase CLI[\s\S]*$/, '').trim()); }
+    finally { fs.rmSync(tmp, { force: true }); }
+  }
   if (LOCAL) {
     const q = query.trim().replace(/;\s*$/, ''); const isSelect = /^(select|with)\b/i.test(q);
     try {
